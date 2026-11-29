@@ -21,8 +21,8 @@
             "data_description": {
               "solar_power": "Production photovoltaïque instantanée, en watts.",
               "load_power": "Consommation totale de la maison, appareils pilotés compris. Sert à isoler la charge de base.",
-              "battery_power": "Flux batterie instantané. Son signe dépend de la case ci-dessous.",
-              "battery_soc": "Niveau de charge de la batterie, en pourcentage.",
+              "battery_power": "Flux batterie instantané. Son signe dépend de la case ci-dessous. Laisser vide si pas de batterie.",
+              "battery_soc": "Niveau de charge de la batterie, en pourcentage. Laisser vide si pas de batterie.",
               "grid_power": "Puissance au compteur : positive en import, négative en export. Indispensable pour un budget basé sur la mesure réelle.",
               "tariff_entity": "Capteur qui bascule en « HC » pendant les heures creuses (Linky, Tempo…).",
               "hc_values": "Préfixes d'état signifiant « heures creuses », séparés par des virgules. Défaut : HC (couvre HC.. et HC)."
@@ -33,16 +33,18 @@
             "data": {
               "battery_charge_positive": "Puissance batterie positive en charge",
               "allow_battery_discharge": "Autoriser la décharge batterie",
-              "battery_use_cap": "La batterie peut fournir sa puissance maximale à la demande (même en charge)",
+              "battery_use_cap": "Compter la batterie pour son plafond de décharge",
               "battery_discharge_cap": "Décharge batterie maximale (W)",
-              "battery_soc_min": "Batterie : seuil minimal (%)"
+              "battery_soc_min": "Batterie : seuil à ne pas franchir (%)",
+              "battery_no_budget_when_charging": "Ne pas compter la batterie pendant sa charge"
             },
             "data_description": {
               "battery_charge_positive": "À cocher si ton capteur est positif quand la batterie CHARGE. Dans le doute : regarde la valeur pendant une charge.",
               "allow_battery_discharge": "Autorise le contrôleur à compter sur la batterie pour alimenter les appareils.",
-              "battery_use_cap": "Compte la batterie pour son plafond, même pendant une phase de charge. À décocher si l'onduleur ne suit pas la demande.",
+              "battery_use_cap": "Quand la batterie débite, son apport est calculé au plafond « décharge batterie maximale » moins ce qu'elle fournit déjà. Exemple : plafond 1200 W, 300 W déjà débités, il reste 900 W pour les appareils. Décoché : seule la décharge réellement mesurée compte.",
               "battery_discharge_cap": "Puissance réelle que la batterie peut fournir en pointe, pas la valeur de la fiche technique. Trop haute = import réseau.",
-              "battery_soc_min": "Plancher de sécurité : en dessous, la batterie n'est plus sollicitée."
+              "battery_soc_min": "En dessous de ce niveau, la batterie n'est plus comptée dans le budget : seuls le solaire et le réseau peuvent alimenter les appareils pilotés. Le reste de la maison continue de l'utiliser normalement, l'onduleur n'est pas bridé.",
+              "battery_no_budget_when_charging": "S'applique quoi qu'il arrive, y compris avec l'option du dessus : tant que la batterie charge, elle ne fournit rien et n'entre pas dans le budget. À décocher uniquement si l'onduleur bascule instantanément de la charge à la décharge."
             }
           },
           "budget": {
@@ -139,8 +141,8 @@
             "data_description": {
               "solar_power": "Production photovoltaïque instantanée, en watts.",
               "load_power": "Consommation totale de la maison, appareils pilotés compris. Sert à isoler la charge de base.",
-              "battery_power": "Flux batterie instantané. Son signe dépend de la case ci-dessous.",
-              "battery_soc": "Niveau de charge de la batterie, en pourcentage.",
+              "battery_power": "Flux batterie instantané. Son signe dépend de la case ci-dessous. Laisser vide si pas de batterie.",
+              "battery_soc": "Niveau de charge de la batterie, en pourcentage. Laisser vide si pas de batterie.",
               "grid_power": "Puissance au compteur : positive en import, négative en export. Indispensable pour un budget basé sur la mesure réelle.",
               "tariff_entity": "Capteur qui bascule en « HC » pendant les heures creuses (Linky, Tempo…).",
               "hc_values": "Préfixes d'état signifiant « heures creuses », séparés par des virgules. Défaut : HC (couvre HC.. et HC)."
@@ -151,16 +153,18 @@
             "data": {
               "battery_charge_positive": "Puissance batterie positive en charge",
               "allow_battery_discharge": "Autoriser la décharge batterie",
-              "battery_use_cap": "La batterie peut fournir sa puissance maximale à la demande (même en charge)",
+              "battery_use_cap": "Compter la batterie pour son plafond de décharge",
               "battery_discharge_cap": "Décharge batterie maximale (W)",
-              "battery_soc_min": "Batterie : seuil minimal (%)"
+              "battery_soc_min": "Batterie : seuil à ne pas franchir (%)",
+              "battery_no_budget_when_charging": "Ne pas compter la batterie pendant sa charge"
             },
             "data_description": {
               "battery_charge_positive": "À cocher si ton capteur est positif quand la batterie CHARGE. Dans le doute : regarde la valeur pendant une charge.",
               "allow_battery_discharge": "Autorise le contrôleur à compter sur la batterie pour alimenter les appareils.",
-              "battery_use_cap": "Compte la batterie pour son plafond, même pendant une phase de charge. À décocher si l'onduleur ne suit pas la demande.",
+              "battery_use_cap": "Quand la batterie débite, son apport est calculé au plafond « décharge batterie maximale » moins ce qu'elle fournit déjà. Exemple : plafond 1200 W, 300 W déjà débités, il reste 900 W pour les appareils. Décoché : seule la décharge réellement mesurée compte.",
               "battery_discharge_cap": "Puissance réelle que la batterie peut fournir en pointe, pas la valeur de la fiche technique. Trop haute = import réseau.",
-              "battery_soc_min": "Plancher de sécurité : en dessous, la batterie n'est plus sollicitée."
+              "battery_soc_min": "En dessous de ce niveau, la batterie n'est plus comptée dans le budget : seuls le solaire et le réseau peuvent alimenter les appareils pilotés. Le reste de la maison continue de l'utiliser normalement, l'onduleur n'est pas bridé.",
+              "battery_no_budget_when_charging": "S'applique quoi qu'il arrive, y compris avec l'option du dessus : tant que la batterie charge, elle ne fournit rien et n'entre pas dans le budget. À décocher uniquement si l'onduleur bascule instantanément de la charge à la décharge."
             }
           },
           "budget": {
