@@ -98,6 +98,10 @@ const STYLE = `
     gap: 8px;
     margin-bottom: 16px;
   }
+  /* Sans batterie : deux colonnes, pas de tiers vide à droite. */
+  .sources.sans-batterie {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .source {
     border: 1px solid var(--divider-color, rgba(255,255,255,.12));
     border-radius: 12px;
@@ -222,6 +226,8 @@ const STYLE = `
   @media (max-width: 380px) {
     .sources { grid-template-columns: 1fr 1fr; }
     .source:last-child { grid-column: span 2; }
+    /* Deux sources seulement : chacune garde sa colonne. */
+    .sources.sans-batterie .source:last-child { grid-column: auto; }
   }
 `;
 
@@ -427,7 +433,7 @@ class EnergyPriorityCard extends HTMLElement {
         </div>
         <div class="jauge ${depasse ? "depasse" : ""}"><i style="width:${pct}%"></i></div>
 
-        <div class="sources">
+        <div class="sources${batterieConfiguree ? "" : " sans-batterie"}">
           ${ligneSource("solaire", "Solaire", fmt(solaire, "W"), "")}
           ${ligneBatterie}
           ${ligneSource("reseau", "Réseau", reseauTxt, reseauSous)}

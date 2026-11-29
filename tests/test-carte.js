@@ -42,10 +42,10 @@ function rendre(appareils, attributs) {
         state: "2200",
         last_updated: String(Date.now()),
         attributes: {
-          ...attributs,
           solaire_w: 8, consommation_w: 2843, batterie_w: 0, batterie_soc: 95,
           heures_creuses: true, reseau_w: 2843, budget_w: 457,
           charge_de_base_w: 300, decharge_autorisee_w: 0,
+          ...attributs,
           appareils,
         },
       },
@@ -100,4 +100,29 @@ assert.ok(htmlAttributAbsent.includes("Batterie"),
 assert.ok(htmlAttributAbsent.includes("Décharge autorisée"),
   "attribut absent, le pied Décharge autorisée doit rester rendu");
 
-console.log("carte : 11 vérifications OK");
+// Grille : sans batterie, `.sources` passe en deux colonnes (classe dédiée).
+assert.ok(htmlSansBatterie.includes('<div class="sources sans-batterie">'),
+  "sans batterie, .sources doit porter la classe sans-batterie (deux colonnes)");
+assert.ok(!htmlAvecBatterie.includes('class="sources sans-batterie"'),
+  "avec batterie, .sources ne doit pas porter la classe sans-batterie");
+assert.ok(htmlAvecBatterie.includes('<div class="sources">'),
+  "avec batterie, l'attribut class de .sources reste inchangé");
+assert.ok(!htmlAttributAbsent.includes('class="sources sans-batterie"'),
+  "attribut absent, .sources ne doit pas porter la classe sans-batterie");
+assert.ok(htmlAttributAbsent.includes('<div class="sources">'),
+  "attribut absent, l'attribut class de .sources reste inchangé");
+
+// Batterie configurée mais valeurs inconnues : ligne rendue avec des tirets.
+const htmlBatterieNull = rendre([{ ...cumulus, raison: "" }], {
+  batterie_configuree: true, batterie_w: null, batterie_soc: null,
+});
+assert.ok(htmlBatterieNull.includes("Batterie"),
+  "batterie configurée sans valeur, la ligne Batterie doit être rendue");
+assert.ok(htmlBatterieNull.includes('<div class="val">—</div>'),
+  "batterie inconnue, la puissance affiche un tiret");
+assert.ok(htmlBatterieNull.includes("SOC —"),
+  "soc inconnu, le sous-texte affiche SOC —");
+assert.ok(htmlBatterieNull.includes("Décharge autorisée 0 W"),
+  "batterie configurée sans valeur, le pied Décharge autorisée reste affiché");
+
+console.log("carte : 22 vérifications OK");
