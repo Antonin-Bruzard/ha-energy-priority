@@ -21,8 +21,8 @@
             "data_description": {
               "solar_power": "Production photovoltaïque instantanée, en watts.",
               "load_power": "Consommation totale de la maison, appareils pilotés compris. Sert à isoler la charge de base.",
-              "battery_power": "Flux batterie instantané. Son signe dépend de la case ci-dessous.",
-              "battery_soc": "Niveau de charge de la batterie, en pourcentage.",
+              "battery_power": "Flux batterie instantané. Son signe dépend de la case ci-dessous. Laisser vide si pas de batterie.",
+              "battery_soc": "Niveau de charge de la batterie, en pourcentage. Laisser vide si pas de batterie.",
               "grid_power": "Puissance au compteur : positive en import, négative en export. Indispensable pour un budget basé sur la mesure réelle.",
               "tariff_entity": "Capteur qui bascule en « HC » pendant les heures creuses (Linky, Tempo…).",
               "hc_values": "Préfixes d'état signifiant « heures creuses », séparés par des virgules. Défaut : HC (couvre HC.. et HC)."
@@ -141,8 +141,8 @@
             "data_description": {
               "solar_power": "Production photovoltaïque instantanée, en watts.",
               "load_power": "Consommation totale de la maison, appareils pilotés compris. Sert à isoler la charge de base.",
-              "battery_power": "Flux batterie instantané. Son signe dépend de la case ci-dessous.",
-              "battery_soc": "Niveau de charge de la batterie, en pourcentage.",
+              "battery_power": "Flux batterie instantané. Son signe dépend de la case ci-dessous. Laisser vide si pas de batterie.",
+              "battery_soc": "Niveau de charge de la batterie, en pourcentage. Laisser vide si pas de batterie.",
               "grid_power": "Puissance au compteur : positive en import, négative en export. Indispensable pour un budget basé sur la mesure réelle.",
               "tariff_entity": "Capteur qui bascule en « HC » pendant les heures creuses (Linky, Tempo…).",
               "hc_values": "Préfixes d'état signifiant « heures creuses », séparés par des virgules. Défaut : HC (couvre HC.. et HC)."

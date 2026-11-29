@@ -203,3 +203,145 @@ async def test_legacy_reserve_is_folded_into_soc_min(hass: HomeAssistant) -> Non
     assert result["type"] == FlowResultType.CREATE_ENTRY
     assert entry.options["battery_soc_min"] == 80
     assert "battery_reserve_soc" not in entry.options
+
+
+async def _ouvrir_settings(hass: HomeAssistant, entry: MockConfigEntry) -> str:
+    """Configure l'entrée puis ouvre le formulaire des réglages."""
+    entry.add_to_hass(hass)
+    hass.states.async_set("sensor.solar", "1000")
+    hass.states.async_set("sensor.load", "0")
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "settings"}
+    )
+    assert result["type"] == FlowResultType.FORM
+    return result["flow_id"]
+
+
+def _sans_batterie(formulaire: dict) -> dict:
+    """Copie du formulaire dont les champs batterie ont été vidés."""
+    vide = {k: dict(v) for k, v in formulaire.items()}
+    vide["capteurs"].pop("battery_power")
+    vide["capteurs"].pop("battery_soc")
+    return vide
+
+
+async def test_options_clearing_battery_sensors_writes_none(hass: HomeAssistant) -> None:
+    """Vider les capteurs batterie les supprime réellement des options.
+
+    `_flatten` n'omet que les clés absentes du formulaire : sans écriture
+    explicite de `None`, l'ancienne valeur resterait dans les options.
+    """
+    options = {CONF_DEVICES: {}, "battery_power": "sensor.battery", "battery_soc": "sensor.soc"}
+    entry = MockConfigEntry(domain=DOMAIN, data=USER_INPUT, options=options)
+    flow_id = await _ouvrir_settings(hass, entry)
+
+    result = await hass.config_entries.options.async_configure(flow_id, _sans_batterie(FORM_INPUT))
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert entry.options["battery_power"] is None
+    assert entry.options["battery_soc"] is None
+
+
+def test_options_clearing_battery_sensors_accepts_empty_strings() -> None:
+    """Une chaîne vide vaut « capteur retiré » et se stocke comme `None`."""
+    from custom_components.energy_priority.config_flow import (
+        CAPTEURS_FACULTATIFS,
+        _retirer_capteurs_vides,
+    )
+
+    options = {
+        "battery_power": "sensor.battery",
+        "battery_soc": "sensor.soc",
+        "grid_power": "sensor.grid",
+        "tariff_entity": "sensor.tarif",
+        "solar_power": "sensor.solar",
+    }
+    _retirer_capteurs_vides(
+        options,
+        {"battery_power": "", "battery_soc": None, "solar_power": "sensor.solar"},
+    )
+    for cle in CAPTEURS_FACULTATIFS:
+        assert options[cle] is None
+    # Les capteurs obligatoires ne sont jamais touchés.
+    assert options["solar_power"] == "sensor.solar"
+
+
+def test_options_keeps_capteur_when_field_is_submitted() -> None:
+    """Un capteur toujours renseigné n'est pas effacé au passage."""
+    from custom_components.energy_priority.config_flow import _retirer_capteurs_vides
+
+    options = {"battery_power": "sensor.battery", "grid_power": "sensor.grid"}
+    _retirer_capteurs_vides(
+        options,
+        {"battery_power": "sensor.battery", "grid_power": "sensor.grid"},
+    )
+    assert options["battery_power"] == "sensor.battery"
+    assert options["grid_power"] == "sensor.grid"
+
+
+async def test_options_settings_keep_values_when_all_keys_are_present(hass: HomeAssistant) -> None:
+    """Formulaire complet : aucune valeur n'est écrasée."""
+    options = {CONF_DEVICES: {}, "battery_power": "sensor.battery", "battery_soc": "sensor.soc"}
+    entry = MockConfigEntry(domain=DOMAIN, data=USER_INPUT, options=options)
+    flow_id = await _ouvrir_settings(hass, entry)
+
+    result = await hass.config_entries.options.async_configure(flow_id, FORM_INPUT)
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert entry.options["battery_power"] == "sensor.battery"
+    assert entry.options["battery_soc"] == "sensor.soc"
+    assert entry.options["tariff_entity"] == "sensor.tarif"
+
+
+def test_battery_section_collapsed_without_battery_sensor() -> None:
+    """La section Batterie est repliée quand aucun capteur batterie n'est réglé."""
+    from custom_components.energy_priority.config_flow import _settings_schema
+
+    sans_batterie = _settings_schema({"solar_power": "sensor.solar", "load_power": "sensor.load"})
+    assert sans_batterie.schema["batterie"].options["collapsed"] is True
+    assert sans_batterie.schema["capteurs"].options["collapsed"] is False
+
+
+def test_battery_section_expanded_with_battery_sensor() -> None:
+    """Un capteur batterie configuré déplie la section Batterie."""
+    from custom_components.energy_priority.config_flow import _settings_schema
+
+    schema = _settings_schema({"battery_power": "sensor.battery"})
+    assert schema.schema["batterie"].options["collapsed"] is False
+
+    schema_soc = _settings_schema({"battery_soc": "sensor.soc"})
+    assert schema_soc.schema["batterie"].options["collapsed"] is False
+
+
+def test_configured_sensors_are_still_prefilled() -> None:
+    """Un capteur déjà configuré reste proposé dans le formulaire.
+
+    Il passe par `suggested_value` : le champ est pré-rempli sans que la
+    validation ne réinjecte la valeur quand l'utilisateur le vide.
+    """
+    from custom_components.energy_priority.config_flow import _settings_schema
+
+    schema = _settings_schema(
+        {
+            "solar_power": "sensor.solar",
+            "load_power": "sensor.load",
+            "battery_power": "sensor.battery",
+            "grid_power": "sensor.grid",
+        }
+    )
+    capteurs = schema.schema["capteurs"].schema.schema
+    propose = {
+        marque.schema: (marque.description or {}).get("suggested_value")
+        for marque in capteurs
+    }
+    assert propose["battery_power"] == "sensor.battery"
+    assert propose["grid_power"] == "sensor.grid"
+    # Un champ laissé vide reste absent des données validées.
+    valide = schema.schema["capteurs"](
+        {"solar_power": "sensor.solar", "load_power": "sensor.load"}
+    )
+    assert "battery_power" not in valide
+    assert "grid_power" not in valide
+
+
