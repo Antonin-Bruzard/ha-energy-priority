@@ -4,7 +4,12 @@ import pytest
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.energy_priority.const import CONF_DEVICES, DOMAIN
+from custom_components.energy_priority.const import (
+    CONF_BATTERY_POWER,
+    CONF_BATTERY_SOC,
+    CONF_DEVICES,
+    DOMAIN,
+)
 
 DATA = {
     "solar_power": "sensor.solar",
@@ -355,3 +360,30 @@ async def test_batterie_indisponible_reste_configuree(hass: HomeAssistant, harne
     assert state.attributes["batterie_configuree"] is True
     assert coordinator.plan.budget.battery_discharge_w == 0
     assert state.attributes["decharge_autorisee_w"] == 0
+
+
+async def test_batterie_retiree_dans_options_prime_sur_data(hass: HomeAssistant) -> None:
+    """Options à `None` (batterie retirée) : `data` résiduel ne compte pas."""
+    hass.states.async_set("sensor.solar", "3000")
+    hass.states.async_set("sensor.load", "300")
+    hass.states.async_set("sensor.battery", "0")
+    hass.states.async_set("sensor.soc", "80")
+    hass.states.async_set("sensor.tarif", "HP")
+    hass.states.async_set("switch.clim", "off")
+    hass.states.async_set("switch.ballon", "off")
+
+    # `data` porte encore les anciens capteurs batterie ; le lot A les a
+    # retirés en écrivant explicitement `None` dans les options.
+    options = {
+        CONF_DEVICES: DEVICES,
+        CONF_BATTERY_POWER: None,
+        CONF_BATTERY_SOC: None,
+    }
+    entry = MockConfigEntry(domain=DOMAIN, data=DATA, options=options)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.energy_priority_repartition")
+    assert state is not None
+    assert state.attributes["batterie_configuree"] is False
