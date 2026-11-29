@@ -33,7 +33,7 @@ global.window = {
 new Function(fs.readFileSync(SRC, "utf8"))();
 assert.ok(Carte, "la carte doit s'enregistrer via customElements.define");
 
-function rendre(appareils) {
+function rendre(appareils, attributs) {
   const carte = new Carte();
   carte.setConfig({});
   carte.hass = {
@@ -42,6 +42,7 @@ function rendre(appareils) {
         state: "2200",
         last_updated: String(Date.now()),
         attributes: {
+          ...attributs,
           solaire_w: 8, consommation_w: 2843, batterie_w: 0, batterie_soc: 95,
           heures_creuses: true, reseau_w: 2843, budget_w: 457,
           charge_de_base_w: 300, decharge_autorisee_w: 0,
@@ -78,4 +79,25 @@ const htmlEchappe = rendre([{ ...cumulus, raison: '<script>alert("x")</script>' 
 assert.ok(!htmlEchappe.includes("<script>"), "le motif est échappé avant injection");
 assert.ok(htmlEchappe.includes("&lt;script&gt;"), "échappement attendu");
 
-console.log("carte : 5 vérifications OK");
+// Batterie non configurée : ni la ligne source ni le pied « Décharge autorisée ».
+const htmlSansBatterie = rendre([{ ...cumulus, raison: "" }], { batterie_configuree: false });
+assert.ok(!htmlSansBatterie.includes("Batterie"),
+  "sans batterie configurée, la ligne Batterie ne doit pas être rendue");
+assert.ok(!htmlSansBatterie.includes("Décharge autorisée"),
+  "sans batterie configurée, le pied Décharge autorisée ne doit pas être rendu");
+
+// Batterie configurée : les deux éléments sont bien présents.
+const htmlAvecBatterie = rendre([{ ...cumulus, raison: "" }], { batterie_configuree: true });
+assert.ok(htmlAvecBatterie.includes("Batterie"),
+  "avec batterie configurée, la ligne Batterie doit être rendue");
+assert.ok(htmlAvecBatterie.includes("Décharge autorisée"),
+  "avec batterie configurée, le pied Décharge autorisée doit être rendu");
+
+// Attribut absent (ancien backend en cache) : rendu d'origine conservé.
+const htmlAttributAbsent = rendre([{ ...cumulus, raison: "" }]);
+assert.ok(htmlAttributAbsent.includes("Batterie"),
+  "attribut absent, la ligne Batterie doit rester rendue");
+assert.ok(htmlAttributAbsent.includes("Décharge autorisée"),
+  "attribut absent, le pied Décharge autorisée doit rester rendu");
+
+console.log("carte : 11 vérifications OK");
