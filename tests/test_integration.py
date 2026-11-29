@@ -299,3 +299,59 @@ async def test_manual_action_detected_even_right_after_our_command(hass):
     tracker2.last_command_wall = now - 3
     coordinator._detecter_action_manuelle(tracker2, DevicePhase.ON, now)
     assert tracker2.manual_until == 0.0
+
+
+async def test_sans_batterie_batterie_configuree_faux(hass: HomeAssistant) -> None:
+    """Sans capteur batterie : l'attribut est faux et le budget s'en tient au solaire."""
+    calls: list[tuple[str, str, str]] = []
+
+    async def record(call):
+        calls.append((call.domain, call.service, call.data.get("entity_id")))
+
+    hass.services.async_register("switch", "turn_on", record)
+    hass.services.async_register("switch", "turn_off", record)
+    hass.states.async_set("sensor.solar", "3000")
+    hass.states.async_set("sensor.load", "300")
+    hass.states.async_set("sensor.tarif", "HP")
+    hass.states.async_set("switch.clim", "off")
+    hass.states.async_set("switch.ballon", "off")
+
+    data = {
+        key: value
+        for key, value in DATA.items()
+        if key not in ("battery_power", "battery_soc")
+    }
+    data["margin"] = 100
+    entry = MockConfigEntry(domain=DOMAIN, data=data, options={CONF_DEVICES: DEVICES})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.energy_priority_repartition")
+    assert state is not None
+    assert state.attributes["batterie_configuree"] is False
+    assert state.attributes["batterie_w"] is None
+    assert state.attributes["batterie_soc"] is None
+
+    budget = entry.runtime_data.plan.budget
+    assert budget.base_load_w == 300
+    assert budget.battery_discharge_w == 0
+    assert budget.available_w == 3000 - 300 - 100
+
+
+async def test_batterie_indisponible_reste_configuree(hass: HomeAssistant, harness) -> None:
+    """Capteur batterie configuré mais `unavailable` : configuré, sans décharge."""
+    entry, _ = harness
+    coordinator = entry.runtime_data
+    hass.states.async_set("sensor.solar", "1000")
+    hass.states.async_set("sensor.load", "100")
+    hass.states.async_set("sensor.battery", "unavailable")
+    hass.states.async_set("sensor.soc", "unavailable")
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.energy_priority_repartition")
+    assert state is not None
+    assert state.attributes["batterie_configuree"] is True
+    assert coordinator.plan.budget.battery_discharge_w == 0
+    assert state.attributes["decharge_autorisee_w"] == 0

@@ -13,6 +13,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import dt as dt_util
 
+from .const import CONF_BATTERY_POWER, CONF_BATTERY_SOC
 from .coordinator import EnergyPriorityCoordinator
 from .entity import EnergyPriorityDeviceEntity, EnergyPriorityEntity
 from .scheduler import Override
@@ -239,11 +240,22 @@ class EnergyPlanSensor(EnergyPriorityEntity, SensorEntity):
             )
         appareils.sort(key=lambda item: (item["priorite"], item["nom"]))
 
+        # Vient de la configuration, pas de l'état : un capteur configuré mais
+        # indisponible doit tout de même être signalé comme configuré.
+        entry = coordinator.entry
+        batterie_configuree = bool(
+            entry.options.get(CONF_BATTERY_POWER)
+            or entry.data.get(CONF_BATTERY_POWER)
+            or entry.options.get(CONF_BATTERY_SOC)
+            or entry.data.get(CONF_BATTERY_SOC)
+        )
+
         return {
             "solaire_w": inputs.solar_w if inputs else None,
             "consommation_w": inputs.load_w if inputs else None,
             "batterie_w": inputs.battery_w if inputs else None,
             "batterie_soc": inputs.battery_soc if inputs else None,
+            "batterie_configuree": batterie_configuree,
             "heures_creuses": inputs.hc_active if inputs else False,
             "reseau_w": plan.budget.grid_import_w if plan.budget.valid else None,
             "budget_w": plan.budget.available_w if plan.budget.valid else None,
