@@ -242,12 +242,21 @@ class EnergyPlanSensor(EnergyPriorityEntity, SensorEntity):
 
         # Vient de la configuration, pas de l'état : un capteur configuré mais
         # indisponible doit tout de même être signalé comme configuré.
+        # Préséance options > data, comme `coordinator._cfg` : la seule présence
+        # de la clé dans `options` l'emporte. Le lot A y écrit explicitement
+        # `None` quand l'utilisateur retire un capteur facultatif ; un `or` sur
+        # la valeur retomberait alors sur l'ancienne valeur de `data`.
         entry = coordinator.entry
+
+        def _valeur(cle: str):
+            if cle in entry.options:
+                valeur = entry.options[cle]
+            else:
+                valeur = entry.data.get(cle)
+            return valeur if valeur not in (None, "") else None
+
         batterie_configuree = bool(
-            entry.options.get(CONF_BATTERY_POWER)
-            or entry.data.get(CONF_BATTERY_POWER)
-            or entry.options.get(CONF_BATTERY_SOC)
-            or entry.data.get(CONF_BATTERY_SOC)
+            _valeur(CONF_BATTERY_POWER) or _valeur(CONF_BATTERY_SOC)
         )
 
         return {
