@@ -13,6 +13,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import dt as dt_util
 
+from .const import CONF_BATTERY_POWER, CONF_BATTERY_SOC
 from .coordinator import EnergyPriorityCoordinator
 from .entity import EnergyPriorityDeviceEntity, EnergyPriorityEntity
 from .scheduler import Override
@@ -239,11 +240,31 @@ class EnergyPlanSensor(EnergyPriorityEntity, SensorEntity):
             )
         appareils.sort(key=lambda item: (item["priorite"], item["nom"]))
 
+        # Vient de la configuration, pas de l'état : un capteur configuré mais
+        # indisponible doit tout de même être signalé comme configuré.
+        # Préséance options > data, comme `coordinator._cfg` : la seule présence
+        # de la clé dans `options` l'emporte. Le lot A y écrit explicitement
+        # `None` quand l'utilisateur retire un capteur facultatif ; un `or` sur
+        # la valeur retomberait alors sur l'ancienne valeur de `data`.
+        entry = coordinator.entry
+
+        def _valeur(cle: str):
+            if cle in entry.options:
+                valeur = entry.options[cle]
+            else:
+                valeur = entry.data.get(cle)
+            return valeur if valeur not in (None, "") else None
+
+        batterie_configuree = bool(
+            _valeur(CONF_BATTERY_POWER) or _valeur(CONF_BATTERY_SOC)
+        )
+
         return {
             "solaire_w": inputs.solar_w if inputs else None,
             "consommation_w": inputs.load_w if inputs else None,
             "batterie_w": inputs.battery_w if inputs else None,
             "batterie_soc": inputs.battery_soc if inputs else None,
+            "batterie_configuree": batterie_configuree,
             "heures_creuses": inputs.hc_active if inputs else False,
             "reseau_w": plan.budget.grid_import_w if plan.budget.valid else None,
             "budget_w": plan.budget.available_w if plan.budget.valid else None,

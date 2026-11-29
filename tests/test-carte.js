@@ -33,7 +33,7 @@ global.window = {
 new Function(fs.readFileSync(SRC, "utf8"))();
 assert.ok(Carte, "la carte doit s'enregistrer via customElements.define");
 
-function rendre(appareils) {
+function rendre(appareils, attributs) {
   const carte = new Carte();
   carte.setConfig({});
   carte.hass = {
@@ -45,6 +45,7 @@ function rendre(appareils) {
           solaire_w: 8, consommation_w: 2843, batterie_w: 0, batterie_soc: 95,
           heures_creuses: true, reseau_w: 2843, budget_w: 457,
           charge_de_base_w: 300, decharge_autorisee_w: 0,
+          ...attributs,
           appareils,
         },
       },
@@ -78,4 +79,50 @@ const htmlEchappe = rendre([{ ...cumulus, raison: '<script>alert("x")</script>' 
 assert.ok(!htmlEchappe.includes("<script>"), "le motif est échappé avant injection");
 assert.ok(htmlEchappe.includes("&lt;script&gt;"), "échappement attendu");
 
-console.log("carte : 5 vérifications OK");
+// Batterie non configurée : ni la ligne source ni le pied « Décharge autorisée ».
+const htmlSansBatterie = rendre([{ ...cumulus, raison: "" }], { batterie_configuree: false });
+assert.ok(!htmlSansBatterie.includes("Batterie"),
+  "sans batterie configurée, la ligne Batterie ne doit pas être rendue");
+assert.ok(!htmlSansBatterie.includes("Décharge autorisée"),
+  "sans batterie configurée, le pied Décharge autorisée ne doit pas être rendu");
+
+// Batterie configurée : les deux éléments sont bien présents.
+const htmlAvecBatterie = rendre([{ ...cumulus, raison: "" }], { batterie_configuree: true });
+assert.ok(htmlAvecBatterie.includes("Batterie"),
+  "avec batterie configurée, la ligne Batterie doit être rendue");
+assert.ok(htmlAvecBatterie.includes("Décharge autorisée"),
+  "avec batterie configurée, le pied Décharge autorisée doit être rendu");
+
+// Attribut absent (ancien backend en cache) : rendu d'origine conservé.
+const htmlAttributAbsent = rendre([{ ...cumulus, raison: "" }]);
+assert.ok(htmlAttributAbsent.includes("Batterie"),
+  "attribut absent, la ligne Batterie doit rester rendue");
+assert.ok(htmlAttributAbsent.includes("Décharge autorisée"),
+  "attribut absent, le pied Décharge autorisée doit rester rendu");
+
+// Grille : sans batterie, `.sources` passe en deux colonnes (classe dédiée).
+assert.ok(htmlSansBatterie.includes('<div class="sources sans-batterie">'),
+  "sans batterie, .sources doit porter la classe sans-batterie (deux colonnes)");
+assert.ok(!htmlAvecBatterie.includes('class="sources sans-batterie"'),
+  "avec batterie, .sources ne doit pas porter la classe sans-batterie");
+assert.ok(htmlAvecBatterie.includes('<div class="sources">'),
+  "avec batterie, l'attribut class de .sources reste inchangé");
+assert.ok(!htmlAttributAbsent.includes('class="sources sans-batterie"'),
+  "attribut absent, .sources ne doit pas porter la classe sans-batterie");
+assert.ok(htmlAttributAbsent.includes('<div class="sources">'),
+  "attribut absent, l'attribut class de .sources reste inchangé");
+
+// Batterie configurée mais valeurs inconnues : ligne rendue avec des tirets.
+const htmlBatterieNull = rendre([{ ...cumulus, raison: "" }], {
+  batterie_configuree: true, batterie_w: null, batterie_soc: null,
+});
+assert.ok(htmlBatterieNull.includes("Batterie"),
+  "batterie configurée sans valeur, la ligne Batterie doit être rendue");
+assert.ok(htmlBatterieNull.includes('<div class="val">—</div>'),
+  "batterie inconnue, la puissance affiche un tiret");
+assert.ok(htmlBatterieNull.includes("SOC —"),
+  "soc inconnu, le sous-texte affiche SOC —");
+assert.ok(htmlBatterieNull.includes("Décharge autorisée 0 W"),
+  "batterie configurée sans valeur, le pied Décharge autorisée reste affiché");
+
+console.log("carte : 22 vérifications OK");

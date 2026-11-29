@@ -98,6 +98,10 @@ const STYLE = `
     gap: 8px;
     margin-bottom: 16px;
   }
+  /* Sans batterie : deux colonnes, pas de tiers vide à droite. */
+  .sources.sans-batterie {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .source {
     border: 1px solid var(--divider-color, rgba(255,255,255,.12));
     border-radius: 12px;
@@ -222,6 +226,8 @@ const STYLE = `
   @media (max-width: 380px) {
     .sources { grid-template-columns: 1fr 1fr; }
     .source:last-child { grid-column: span 2; }
+    /* Deux sources seulement : chacune garde sa colonne. */
+    .sources.sans-batterie .source:last-child { grid-column: auto; }
   }
 `;
 
@@ -373,6 +379,17 @@ class EnergyPriorityCard extends HTMLElement {
     const batterieSous =
       soc === null || soc === undefined ? "SOC —" : `SOC ${Math.round(soc)} %`;
 
+    // Batterie absente de l'installation : le backend pose `batterie_configuree`
+    // à false. Comparaison stricte pour que l'attribut absent (ancien backend en
+    // cache) conserve le rendu d'origine.
+    const batterieConfiguree = a.batterie_configuree !== false;
+    const ligneBatterie = batterieConfiguree
+      ? ligneSource("batterie", "Batterie", batterieTxt, batterieSous)
+      : "";
+    const piedDecharge = batterieConfiguree
+      ? `<span>Décharge autorisée ${fmt(a.decharge_autorisee_w, "W")}</span>`
+      : "";
+
     const htmlAppareils = appareils
       .map((d) => {
         const accordee = Number(d.accordee) || 0;
@@ -416,9 +433,9 @@ class EnergyPriorityCard extends HTMLElement {
         </div>
         <div class="jauge ${depasse ? "depasse" : ""}"><i style="width:${pct}%"></i></div>
 
-        <div class="sources">
+        <div class="sources${batterieConfiguree ? "" : " sans-batterie"}">
           ${ligneSource("solaire", "Solaire", fmt(solaire, "W"), "")}
-          ${ligneSource("batterie", "Batterie", batterieTxt, batterieSous)}
+          ${ligneBatterie}
           ${ligneSource("reseau", "Réseau", reseauTxt, reseauSous)}
         </div>
 
@@ -427,7 +444,7 @@ class EnergyPriorityCard extends HTMLElement {
 
         <div class="pied">
           <span>Charge de base ${fmt(a.charge_de_base_w, "W")}</span>
-          <span>Décharge autorisée ${fmt(a.decharge_autorisee_w, "W")}</span>
+          ${piedDecharge}
         </div>
       </ha-card>`;
   }
