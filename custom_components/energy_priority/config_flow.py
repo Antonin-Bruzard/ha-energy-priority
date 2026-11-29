@@ -82,10 +82,17 @@ def _req(key: str, value: Any):
 
 
 def _opt(key: str, value: Any):
-    """Champ facultatif, avec valeur par défaut seulement si elle existe."""
+    """Champ facultatif, pré-rempli sans jamais s'imposer.
+
+    On utilise `suggested_value` plutôt que `default` : un `default` fait
+    réinjecter la valeur par la validation du schéma quand la clé est omise,
+    donc vider un champ n'aurait aucun effet. Avec `suggested_value`, le champ
+    est pré-rempli côté interface, mais un champ vidé reste absent des données
+    soumises (et peut donc être supprimé des options).
+    """
     if value is None or value == "":
         return vol.Optional(key)
-    return vol.Optional(key, default=value)
+    return vol.Optional(key, description={"suggested_value": value})
 
 
 def _settings_schema(defaults: dict[str, Any]) -> vol.Schema:
@@ -202,10 +209,18 @@ def _settings_schema(defaults: dict[str, Any]) -> vol.Schema:
             }
         )
 
+    # La section Batterie n'a d'intérêt qu'une fois un capteur batterie choisi :
+    # on la replie sinon, pour ne pas encombrer un formulaire sans batterie.
+    batterie_configuree = bool(
+        defaults.get(CONF_BATTERY_POWER) or defaults.get(CONF_BATTERY_SOC)
+    )
+
     return vol.Schema(
         {
             vol.Required("capteurs"): section(bloc_capteurs(), SectionConfig({"collapsed": False})),
-            vol.Required("batterie"): section(bloc_batterie(), SectionConfig({"collapsed": False})),
+            vol.Required("batterie"): section(
+                bloc_batterie(), SectionConfig({"collapsed": not batterie_configuree})
+            ),
             vol.Required("budget"): section(bloc_budget(), SectionConfig({"collapsed": False})),
             vol.Required("heures_creuses"): section(bloc_hc(), SectionConfig({"collapsed": True})),
             vol.Required("securite"): section(bloc_securite(), SectionConfig({"collapsed": True})),
@@ -222,6 +237,25 @@ def _flatten(user_input: dict[str, Any]) -> dict[str, Any]:
         else:
             plat[cle] = valeur
     return plat
+
+
+# Capteurs facultatifs de la section « capteurs » : ceux qu'un utilisateur doit
+# pouvoir retirer. `solar_power` et `load_power` sont obligatoires et exclus.
+CAPTEURS_FACULTATIFS = (CONF_BATTERY_POWER, CONF_BATTERY_SOC, CONF_GRID, CONF_TARIFF)
+
+
+def _retirer_capteurs_vides(options: dict[str, Any], plat: dict[str, Any]) -> dict[str, Any]:
+    """Écrit `None` dans les options pour chaque capteur facultatif vidé.
+
+    `_flatten` ne recopie que les clés soumises : vider un champ facultatif
+    omet la clé, donc l'ancienne valeur survivrait dans les options (et `_cfg`
+    retomberait dessus). Une chaîne vide compte comme « champ vidé ».
+    """
+    for cle in CAPTEURS_FACULTATIFS:
+        valeur = plat.get(cle)
+        if valeur is None or valeur == "":
+            options[cle] = None
+    return options
 
 
 def _migrer_reserve(options: dict[str, Any]) -> dict[str, Any]:
@@ -351,8 +385,11 @@ class EnergyPriorityOptionsFlow(OptionsFlow):
 
     async def async_step_settings(self, user_input: dict[str, Any] | None = None):
         if user_input is not None:
+            plat = _flatten(user_input)
             options = dict(self.config_entry.options)
-            options.update(_flatten(user_input))
+            options.update(plat)
+            # Les capteurs facultatifs vidés doivent disparaître des options.
+            _retirer_capteurs_vides(options, plat)
             _migrer_reserve(options)
             return self.async_create_entry(title="", data=options)
         defaults = dict(self.config_entry.data)
