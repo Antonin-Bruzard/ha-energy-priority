@@ -40,3 +40,4 @@ Grille de sécurité du fork. Chaque règle a un numéro stable (`S1`, `S2`…).
 
 - **S12** : sûreté : une pièce mal configurée ou indisponible ne change pas les décisions prises pour les appareils existants et ne bloque pas le pilotage.
 - **S13** : la limite réseau (`grid_max`) et l'arrêt de sécurité existants gardent leur effet.
+- **S14** : la préemption ne coupe que des appareils déclarés dans EP, jamais sur la base d'une donnée invalide ou indisponible, et respecte les protections listées en A21. Un test vérifie qu'une priorité ou une demande qui oscille ne produit pas de cycles plus courts que les durées minimales.

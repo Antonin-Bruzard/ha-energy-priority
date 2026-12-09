@@ -37,8 +37,8 @@ Grille d'architecture du fork `Antonin-Bruzard/ha-energy-priority` de `guillian7
 | Rôle (entité choisie par l'utilisateur) | Domaine | Valeur | Si absente ou `unavailable` |
 |---|---|---|---|
 | Priorité | `sensor`, `number`, `input_number` | entier 1–100, **1 = la plus critique** | priorité de repli saisie dans EP |
-| Demande | `binary_sensor`, `input_boolean` | on = la pièce peut utiliser du surplus | off |
-| Active | `binary_sensor`, `input_boolean` | on = la pièce chauffe réellement | off |
+| Demande | `binary_sensor`, `input_boolean` | on = la pièce peut utiliser du surplus (chaud ou froid) | off |
+| Active | `binary_sensor`, `input_boolean` | on = la pièce chauffe ou refroidit réellement | off |
 | Puissance mesurée (facultatif) | `sensor` | W | puissance nominale saisie |
 
 Producteur RoomMind : `sensor.roommind_<area_id>_energy_priority`, `binary_sensor.roommind_<area_id>_energy_demand`, `binary_sensor.roommind_<area_id>_energy_active`.
@@ -47,7 +47,7 @@ Producteur RoomMind : `sensor.roommind_<area_id>_energy_priority`, `binary_senso
 
 ## Allocation
 
-- **A10** : le surplus est réservé dans l'ordre de priorité, appareils et pièces confondus. Une pièce sans demande ne réserve rien.
+- **A10** : le surplus est réservé dans l'ordre de priorité, appareils et pièces confondus. Une pièce sans demande ne réserve rien. La préemption suit A21.
 - **A11** : invariants de budget, chacun couvert par un test :
   - aucun watt n'est compté deux fois (talon et réservation) ;
   - un refus ne fait pas supposer que la pièce s'arrête : une pièce active reste une consommation réelle ;
@@ -55,6 +55,10 @@ Producteur RoomMind : `sensor.roommind_<area_id>_energy_priority`, `binary_senso
   - capteurs solaire ou consommation indisponibles : aucun surplus accordé.
 - **A12** : l'accord respecte l'hystérésis et les durées minimales (on/off) de la pièce, pour ne pas osciller.
 - **A13** : les pièces n'ont ni quota ni forçage heures creuses, et ne sont pas soumises à la grâce manuelle.
+
+## Préemption
+
+- **A21** : seulement si au moins une pièce est configurée, une pièce qui demande peut faire couper un appareil EP **allumé et moins prioritaire** qui a déjà tourné sa durée minimale de marche. Conditions : la coupure libère assez de puissance pour la pièce (sinon rien n'est coupé) ; on coupe le moins possible, les moins prioritaires d'abord ; jamais un appareil en forçage manuel, en grâce manuelle ou en forçage heures creuses ; les durées minimales d'arrêt et la stabilisation existantes s'appliquent ensuite.
 
 ## Conventions
 
@@ -71,12 +75,13 @@ Producteur RoomMind : `sensor.roommind_<area_id>_energy_priority`, `binary_senso
 | Un test | `tests/test_rooms.py` (nouveaux fichiers de test) |
 
 - **A16** : tout nouveau code est placé selon ce tableau.
+- **A22** : comme il n'y a pas d'essai réel, chaque cas de A11, A12 et A21 a un test unitaire, et un test d'intégration HA couvre le parcours complet : pièce configurée, demande, préemption, accord, retrait de la demande, entités indisponibles.
 
 ## Livraison
 
 - **A17** : une PR par changement vers le `main` du fork, CI verte (`pytest tests`), review par un agent d'une autre famille.
 - **A18** : branches de fonction créées depuis un `main` synchronisé avec l'amont, sans `ARCHITECTURE.md`, `SECURITY.md`, ni changement propre au foyer.
-- **A19** : PR vers l'amont seulement après validation chez l'utilisateur et sur sa demande. Aucune issue ni commentaire amont avant cela. La PR amont n'inclut pas de montée de version propre au fork.
+- **A19** : la validation de la PR amont repose sur la CI et la review : pas d'installation d'essai du fork dans le Home Assistant de l'utilisateur. La PR amont est ouverte seulement sur sa demande ; aucune issue ni commentaire amont avant cela. Elle n'inclut pas de montée de version propre au fork.
 
 ## Décisions (ADR)
 
@@ -86,5 +91,7 @@ Producteur RoomMind : `sensor.roommind_<area_id>_energy_priority`, `binary_senso
 | ADR-002 | 2026-12-08 | Pièce = consommateur à priorité et demande externes (A9, A10). | La priorité varie selon le planning de chauffe. |
 | ADR-003 | 2026-12-08 | Opt-in strict, comportement par défaut inchangé (A4–A6). | Le chauffe-eau est déjà piloté ; PR amont acceptable. |
 | ADR-004 | 2026-12-08 | Grilles hors de `main` (branche `docs/grids`). | Les garder hors du diff de la PR amont. |
+| ADR-005 | 2026-12-09 | Préemption des appareils par une pièce plus prioritaire (A21). | La priorité doit agir même quand le surplus est déjà occupé. |
+| ADR-006 | 2026-12-09 | Validation par CI et review seulement (A19, A22). | Pas de test du fork chez l'utilisateur. |
 
 - **A20** : le code respecte les décisions ci-dessus ; un changement passe par un nouvel ADR.
