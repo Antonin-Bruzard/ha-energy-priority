@@ -31,3 +31,7 @@ async def test_section_translations_resolve(hass) -> None:
                 cle for cle in traductions if cle.startswith(f"{prefixe}.data.")
             ]
             assert champs, f"libellés manquants : {prefixe}"
+
+
+def test_qa_casse_volontaire():
+    assert 1 == 2, "cassure volontaire QA"
