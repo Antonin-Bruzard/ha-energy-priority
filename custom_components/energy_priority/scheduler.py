@@ -9,6 +9,13 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import Enum
 
+from .rooms import (
+    PreemptCandidate,
+    RoomDecision,
+    allocate_room,
+    resolve_room,
+)
+
 #: En dessous de ce flux de charge, la batterie est considérée comme au repos
 #: (bruit de mesure de l'onduleur). Au-dessus, elle charge réellement.
 CHARGE_DEADBAND_W = 50.0
@@ -117,6 +124,7 @@ class Plan:
 
     budget: Budget
     decisions: dict[str, Decision] = field(default_factory=dict)
+    room_decisions: dict[str, RoomDecision] = field(default_factory=dict)
     used_w: float = 0.0
 
     def reason(self, key: str) -> str:
@@ -218,12 +226,33 @@ def _deficit_s(config: DeviceConfig, snapshot: DeviceSnapshot) -> float:
     return max(0.0, config.quota_h * 3600.0 - snapshot.runtime_24h_s)
 
 
+def _fusionner(devices: list, pieces: list) -> list[tuple[str, tuple]]:
+    """Fusionne appareils et pièces par priorité croissante.
+
+    À priorité égale, l'appareil passe avant la pièce : il conserve ainsi le
+    budget qu'il occupait déjà. Les deux listes sont déjà triées.
+    """
+    sequence: list[tuple[str, tuple]] = []
+    i = j = 0
+    while i < len(devices) and j < len(pieces):
+        if pieces[j][2].priority < devices[i][0].priority:
+            sequence.append(("room", pieces[j]))
+            j += 1
+        else:
+            sequence.append(("device", devices[i]))
+            i += 1
+    sequence.extend(("device", item) for item in devices[i:])
+    sequence.extend(("room", item) for item in pieces[j:])
+    return sequence
+
+
 def build_plan(
     devices: list[tuple[DeviceConfig, DeviceSnapshot]],
     inputs: Inputs,
     settings: Settings,
     hc_boost_enabled: bool = True,
     now: float = 0.0,
+    rooms: list = (),
 ) -> Plan:
     """Construit le plan d'allumage/extinction.
 
@@ -247,6 +276,10 @@ def build_plan(
                 plan.decisions[config.key] = Decision(
                     config.key, snapshot.phase == DevicePhase.ON, "capteurs indisponibles"
                 )
+        for config, _snapshot in rooms:
+            plan.room_decisions[config.key] = RoomDecision(
+                config.key, False, "capteurs indisponibles"
+            )
         return plan
 
     deficits = {config.key: _deficit_s(config, snapshot) for config, snapshot in usable}
@@ -365,29 +398,98 @@ def build_plan(
             deficit,
         )
 
-    # 2b. Allocation classique dans la limite du budget.
-    for config, snapshot in normal:
-        deficit = deficits[config.key]
-        if snapshot.off_duration_s < config.min_off_s:
-            plan.decisions[config.key] = Decision(
-                config.key,
-                False,
-                f"délai minimum d'arrêt en cours ({int(snapshot.off_duration_s)}s)",
-                deficit,
+    # 2b. Allocation classique dans la limite du budget. Appareils et pièces
+    # sont servis ensemble par ordre de priorité (A10).
+    if rooms:
+        preemptibles: list[PreemptCandidate] = []
+        for config, snapshot in on_devices:
+            decision = plan.decisions.get(config.key)
+            if decision is None or not decision.turn_on:
+                continue
+            if config.key in boosting or snapshot.grace_s > 0:
+                continue
+            if snapshot.override != Override.AUTO:
+                continue
+            if snapshot.on_duration_s < config.min_on_s:
+                continue
+            preemptibles.append(
+                PreemptCandidate(config.key, config.priority, config.power_w)
             )
-        elif used + config.power_w <= budget.available_w:
-            used += config.power_w
-            kept.add(config.key)
-            plan.decisions[config.key] = Decision(
-                config.key, True, "puissance disponible suffisante", deficit
+
+        pieces = sorted(
+            ((c, s, resolve_room(c, s)) for c, s in rooms),
+            key=lambda item: (item[2].priority, item[0].key),
+        )
+        devices_off = [(c, s, deficits[c.key]) for c, s in normal]
+        preempted_keys: set[str] = set()
+        for genre, entree in _fusionner(devices_off, pieces):
+            if genre == "device":
+                config, snapshot, deficit = entree
+                if snapshot.off_duration_s < config.min_off_s:
+                    plan.decisions[config.key] = Decision(
+                        config.key,
+                        False,
+                        f"délai minimum d'arrêt en cours ({int(snapshot.off_duration_s)}s)",
+                        deficit,
+                    )
+                elif used + config.power_w <= budget.available_w:
+                    used += config.power_w
+                    kept.add(config.key)
+                    plan.decisions[config.key] = Decision(
+                        config.key, True, "puissance disponible suffisante", deficit
+                    )
+                else:
+                    plan.decisions[config.key] = Decision(
+                        config.key,
+                        False,
+                        f"puissance insuffisante ({budget.available_w:.0f} W disponibles)",
+                        deficit,
+                    )
+                continue
+
+            config, snapshot, resolved = entree
+            allocation = allocate_room(
+                config,
+                snapshot,
+                resolved,
+                budget.available_w,
+                used,
+                preemptibles,
+                preempted_keys,
             )
-        else:
-            plan.decisions[config.key] = Decision(
-                config.key,
-                False,
-                f"puissance insuffisante ({budget.available_w:.0f} W disponibles)",
-                deficit,
-            )
+            used = allocation.used_w
+            plan.room_decisions[config.key] = allocation.decision
+            for item in allocation.preempted:
+                preempted_keys.add(item.key)
+            for cle, nom in allocation.preempted_by.items():
+                decision = plan.decisions.get(cle)
+                if decision is not None:
+                    decision.turn_on = False
+                    decision.reason = f"préempté par la pièce « {nom} »"
+                    kept.discard(cle)
+    else:
+        for config, snapshot in normal:
+            deficit = deficits[config.key]
+            if snapshot.off_duration_s < config.min_off_s:
+                plan.decisions[config.key] = Decision(
+                    config.key,
+                    False,
+                    f"délai minimum d'arrêt en cours ({int(snapshot.off_duration_s)}s)",
+                    deficit,
+                )
+            elif used + config.power_w <= budget.available_w:
+                used += config.power_w
+                kept.add(config.key)
+                plan.decisions[config.key] = Decision(
+                    config.key, True, "puissance disponible suffisante", deficit
+                )
+            else:
+                plan.decisions[config.key] = Decision(
+                    config.key,
+                    False,
+                    f"puissance insuffisante ({budget.available_w:.0f} W disponibles)",
+                    deficit,
+                )
 
     # 3. Priorité au mode manuel.
     for config, snapshot in usable:

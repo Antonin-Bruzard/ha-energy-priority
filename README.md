@@ -88,6 +88,99 @@ Par appareil :
 - `sensor` — décision courante + attribut `raison` (utile pour comprendre un choix)
 - `binary_sensor` — quota non atteint (uniquement si un quota est défini)
 
+## Pièces
+
+Une **pièce** est un consommateur dont la priorité, la demande et l'activité
+viennent d'entités Home Assistant existantes (une autre intégration, ou de simples
+helpers). Energy Priority **ne pilote pas la pièce** : il lui publie seulement un
+**accord de surplus**, que le producteur des entités lit pour décider de chauffer
+ou refroidir.
+
+Cette fonction est **opt-in** : tant qu'aucune pièce n'est configurée, l'intégration
+se comporte exactement comme la version 1.10.1 (mêmes entités, mêmes décisions).
+
+### Champs d'une pièce
+
+Ajout et modification dans **Configurer → Ajouter / Modifier une pièce**.
+
+| Champ | Rôle | Absent ou invalide |
+|---|---|---|
+| Nom | Libellé de la pièce | clé technique |
+| Entité priorité | `sensor`, `number` ou `input_number`, entier 1–100 (1 = la plus critique) | priorité de repli |
+| Priorité de repli | priorité utilisée si l'entité manque | — |
+| Entité demande | `binary_sensor` ou `input_boolean`, `on` = la pièce peut consommer du surplus | traitée comme `off` |
+| Entité active | `binary_sensor` ou `input_boolean`, `on` = la pièce chauffe ou refroidit réellement | traitée comme `off` |
+| Entité puissance (facultatif) | `sensor` en watts, puissance mesurée | puissance nominale |
+| Puissance nominale | puissance réservée quand la pièce est accordée mais pas encore active | — |
+| Hystérésis | tolérance avant de retirer un accord déjà donné | 150 W |
+| Durées minimales marche / arrêt | anti-oscillation de l'accord | 60 s / 60 s |
+
+### Contrat d'entités
+
+Entrées lues (jamais écrites) :
+
+- priorité : entier 1–100, **1 = la plus critique** ;
+- demande : `on` seulement ;
+- active : `on` seulement ;
+- puissance : watts finis et positifs.
+
+Sortie publiée par pièce :
+
+- `binary_sensor` **« Surplus accordé »**
+  (`unique_id` `<entry_id>_room_<clé>_granted`),
+  `on` quand la pièce peut consommer du surplus.
+
+EP n'appelle **aucun service** pour une pièce : il ne pilote ni `climate` ni
+interrupteur.
+
+### Allocation et préemption
+
+- Le surplus est réservé **par ordre de priorité, appareils et pièces confondus**.
+  Une pièce sans demande ne réserve rien.
+- Les **appareils déjà allumés** gardent leur budget avant les nouvelles
+  réservations. Une pièce ne peut **préempter** qu'un appareil **strictement moins
+  prioritaire** ; à priorité égale avec un appareil éteint, l'appareil est servi
+  d'abord.
+- Une pièce **accordée mais pas encore active** réserve sa puissance nominale (ou
+  la mesure si elle est supérieure). Une pièce **active** utilise sa puissance
+  mesurée et n'est pas réservée une seconde fois : elle est déjà dans la
+  consommation globale.
+- Une pièce **active refusée** reste une consommation réelle. C'est notamment le
+  cas si le budget est encore occupé par un appareil protégé par sa durée minimale
+  de marche : la pièce est refusée, mais elle continue de consommer.
+- L'accord respecte l'hystérésis et les durées minimales de la pièce. Une demande
+  qui repasse à `off` ne retire pas un accord avant la fin de sa durée minimale de
+  marche.
+- Une pièce plus critique peut **préempter** un appareil piloté allumé, moins
+  prioritaire et ayant déjà tourné sa durée minimale : seulement si la coupure
+  libère assez de puissance : **la priorité passe avant le nombre d'appareils**,
+  les moins prioritaires d'abord, sans coupure superflue. Jamais un appareil en forçage manuel, en
+  grâce manuelle ou en forçage heures creuses. Les durées minimales d'arrêt et la
+  stabilisation s'appliquent ensuite.
+- Sans capteur solaire ou de consommation disponible, aucun surplus n'est accordé.
+
+### Suppression d'une pièce
+
+Supprimer une pièce la retire de la configuration et des décisions. Comme pour un
+appareil piloté, son entité « Surplus accordé » n'est pas retirée automatiquement :
+elle reste **orpheline** dans le registre des entités et peut être supprimée à la
+main depuis **Paramètres → Appareils et services → Entités**.
+
+### Exemple avec helpers
+
+Une pièce peut être pilotée par de simples helpers, sans intégration tierce :
+
+```yaml
+# input_number.piece_exemple_priorite : 1 (critique) à 100 (confort)
+# input_boolean.piece_exemple_demande  : on quand la pièce veut du surplus
+# input_boolean.piece_exemple_active   : on quand elle chauffe réellement
+# sensor.piece_exemple_puissance       : puissance mesurée (W), facultatif
+```
+
+Configurer la pièce avec ces entités, une puissance nominale (par exemple 1500 W),
+une priorité de repli à 30 et des durées minimales de 300 s. Le `binary_sensor`
+« Surplus accordé » de la pièce reflète alors la décision d'Energy Priority.
+
 ## Carte de tableau de bord
 
 L'intégration embarque sa propre carte : elle est enregistrée automatiquement au

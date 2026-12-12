@@ -50,7 +50,12 @@ from .const import (
     CONF_NAME,
     CONF_POWER,
     CONF_PRIORITY,
+    CONF_PRIORITY_ENTITY,
+    CONF_DEMAND_ENTITY,
+    CONF_ACTIVE_ENTITY,
+    CONF_POWER_ENTITY,
     CONF_QUOTA,
+    CONF_ROOMS,
     CONF_SETTLE,
     CONF_SOLAR,
     CONF_TARIFF,
@@ -67,11 +72,14 @@ from .const import (
     DEFAULT_MIN_OFF,
     DEFAULT_MIN_ON,
     DEFAULT_QUOTA,
+    DEFAULT_ROOM_HYSTERESIS,
+    DEFAULT_ROOM_PRIORITY,
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_SETTLE,
     DOMAIN,
     STORAGE_VERSION,
 )
+from .rooms import RoomConfig, RoomSnapshot
 from .scheduler import (
     DeviceConfig,
     DevicePhase,
@@ -146,6 +154,8 @@ class EnergyPriorityCoordinator(DataUpdateCoordinator[Plan]):
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.entry = entry
         self.devices: dict[str, DeviceConfig] = {}
+        self.rooms: dict[str, RoomConfig] = {}
+        self.room_state: dict[str, list] = {}
         self.trackers: dict[str, RuntimeTracker] = {}
         self.overrides: dict[str, Override] = {}
         self.enabled = True
@@ -206,6 +216,29 @@ class EnergyPriorityCoordinator(DataUpdateCoordinator[Plan]):
                 hc_fallback=bool(item.get(CONF_HC_FALLBACK, True)),
             )
         self.devices = devices
+
+    def _load_rooms(self) -> None:
+        raw = self._cfg(CONF_ROOMS, {}) or {}
+        rooms: dict[str, RoomConfig] = {}
+        for key, item in raw.items():
+            rooms[key] = RoomConfig(
+                key=key,
+                name=item.get(CONF_NAME, key),
+                priority_entity=item.get(CONF_PRIORITY_ENTITY) or None,
+                fallback_priority=int(
+                    item.get(CONF_PRIORITY, DEFAULT_ROOM_PRIORITY)
+                ),
+                demand_entity=item.get(CONF_DEMAND_ENTITY) or None,
+                active_entity=item.get(CONF_ACTIVE_ENTITY) or None,
+                power_entity=item.get(CONF_POWER_ENTITY) or None,
+                power_w=float(item.get(CONF_POWER, 0)),
+                hysteresis_w=float(
+                    item.get(CONF_HYSTERESIS, DEFAULT_ROOM_HYSTERESIS)
+                ),
+                min_on_s=int(item.get(CONF_MIN_ON, DEFAULT_MIN_ON)),
+                min_off_s=int(item.get(CONF_MIN_OFF, DEFAULT_MIN_OFF)),
+            )
+        self.rooms = rooms
 
     async def async_update_device(self, key: str, **changes) -> None:
         raw = {k: dict(v) for k, v in (self._cfg(CONF_DEVICES, {}) or {}).items()}
@@ -272,6 +305,50 @@ class EnergyPriorityCoordinator(DataUpdateCoordinator[Plan]):
             hc_active=self.hc_active(),
         )
 
+    def _state_value(self, entity_id: str | None):
+        """État brut d'une entité, ou None si absente/indisponible."""
+        if not entity_id:
+            return None
+        state = self.hass.states.get(entity_id)
+        if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+            return None
+        return state.state
+
+    def _room_snapshots(self, now: float) -> list[tuple[RoomConfig, RoomSnapshot]]:
+        """Lit les entités de chaque pièce et joint ses durées d'accord."""
+        pairs: list[tuple[RoomConfig, RoomSnapshot]] = []
+        for key, config in self.rooms.items():
+            state = self.room_state.get(key)
+            if not state:
+                granted = False
+                on_duration, off_duration = 0.0, 1e9
+            else:
+                granted = bool(state[0])
+                since = state[1]
+                if granted:
+                    on_duration, off_duration = now - float(since), 0.0
+                elif since is None:
+                    # Aucun accord antérieur : l'arrêt est déjà écoulé, un
+                    # premier accord reste possible immédiatement (M2).
+                    on_duration, off_duration = 0.0, 1e9
+                else:
+                    on_duration, off_duration = 0.0, now - float(since)
+            pairs.append(
+                (
+                    config,
+                    RoomSnapshot(
+                        priority_raw=self._state_value(config.priority_entity),
+                        demand_raw=self._state_value(config.demand_entity),
+                        active_raw=self._state_value(config.active_entity),
+                        power_raw=self._state_value(config.power_entity),
+                        on_duration_s=on_duration,
+                        off_duration_s=off_duration,
+                        granted=granted,
+                    ),
+                )
+            )
+        return pairs
+
     def _read_device(self, entity_id: str) -> tuple[DevicePhase, bool]:
         state = self.hass.states.get(entity_id)
         if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
@@ -286,6 +363,7 @@ class EnergyPriorityCoordinator(DataUpdateCoordinator[Plan]):
     # ------------------------------------------------------------------- update
     async def _async_update_data(self) -> Plan:
         self._load_devices()
+        self._load_rooms()
         now = dt_util.utcnow().timestamp()
         inputs = self._read_inputs()
         self.inputs = inputs
@@ -318,8 +396,20 @@ class EnergyPriorityCoordinator(DataUpdateCoordinator[Plan]):
             self._settings(),
             hc_boost_enabled=bool(self._cfg(CONF_HC_BOOST, True)),
             now=now,
+            rooms=self._room_snapshots(now),
         )
         self.plan = plan
+        for key in self.rooms:
+            decision = plan.room_decisions.get(key)
+            granted = bool(decision and decision.granted)
+            previous = self.room_state.get(key)
+            if previous is None:
+                # Jamais accordé : on stocke None pour dire « arrêt déjà
+                # écoulé ». Sinon la durée minimale d'arrêt bloquerait le
+                # tout premier accord.
+                self.room_state[key] = [granted, now if granted else None]
+            elif bool(previous[0]) != granted:
+                self.room_state[key] = [granted, now]
 
         if self.enabled:
             await self._apply(plan, now)

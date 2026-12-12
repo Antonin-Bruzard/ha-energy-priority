@@ -40,9 +40,14 @@ from .const import (
     CONF_MIN_OFF,
     CONF_MIN_ON,
     CONF_NAME,
+    CONF_ACTIVE_ENTITY,
+    CONF_DEMAND_ENTITY,
     CONF_POWER,
+    CONF_POWER_ENTITY,
     CONF_PRIORITY,
+    CONF_PRIORITY_ENTITY,
     CONF_QUOTA,
+    CONF_ROOMS,
     CONF_SETTLE,
     CONF_SOLAR,
     CONF_TARIFF,
@@ -58,6 +63,8 @@ from .const import (
     DEFAULT_MIN_OFF,
     DEFAULT_MIN_ON,
     DEFAULT_QUOTA,
+    DEFAULT_ROOM_HYSTERESIS,
+    DEFAULT_ROOM_PRIORITY,
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_SETTLE,
     DOMAIN,
@@ -307,6 +314,70 @@ def _clean_devices(value: Any) -> dict[str, Any]:
     return {k: dict(v) for k, v in (value or {}).items()}
 
 
+def _room_schema(
+    defaults: dict[str, Any], with_more: bool = True
+) -> vol.Schema:
+    """Formulaire d'une pièce : entités lues, jamais pilotées."""
+    priority_selector = selector.EntitySelector(
+        selector.EntitySelectorConfig(domain=["sensor", "number", "input_number"])
+    )
+    boolean_selector = selector.EntitySelector(
+        selector.EntitySelectorConfig(domain=["binary_sensor", "input_boolean"])
+    )
+    power_selector = selector.EntitySelector(
+        selector.EntitySelectorConfig(domain="sensor")
+    )
+    fields: dict[Any, Any] = {
+        vol.Optional(CONF_NAME, default=defaults.get(CONF_NAME, "")): str,
+        _opt(CONF_PRIORITY_ENTITY, defaults.get(CONF_PRIORITY_ENTITY)): priority_selector,
+        vol.Required(
+            CONF_PRIORITY,
+            default=defaults.get(CONF_PRIORITY, DEFAULT_ROOM_PRIORITY),
+        ): selector.NumberSelector(
+            selector.NumberSelectorConfig(
+                min=1, max=100, step=1, mode=selector.NumberSelectorMode.BOX
+            )
+        ),
+        _opt(CONF_DEMAND_ENTITY, defaults.get(CONF_DEMAND_ENTITY)): boolean_selector,
+        _opt(CONF_ACTIVE_ENTITY, defaults.get(CONF_ACTIVE_ENTITY)): boolean_selector,
+        _opt(CONF_POWER_ENTITY, defaults.get(CONF_POWER_ENTITY)): power_selector,
+        vol.Required(CONF_POWER, default=defaults.get(CONF_POWER, 1000)): POWER,
+        vol.Optional(
+            CONF_HYSTERESIS,
+            default=defaults.get(CONF_HYSTERESIS, DEFAULT_ROOM_HYSTERESIS),
+        ): POWER,
+        vol.Optional(
+            CONF_MIN_ON, default=defaults.get(CONF_MIN_ON, DEFAULT_MIN_ON)
+        ): SECONDS,
+        vol.Optional(
+            CONF_MIN_OFF, default=defaults.get(CONF_MIN_OFF, DEFAULT_MIN_OFF)
+        ): SECONDS,
+    }
+    if with_more:
+        fields[vol.Optional("add_another", default=False)] = bool
+    return vol.Schema(fields)
+
+
+def _build_room(user_input: dict[str, Any]) -> dict[str, Any]:
+    nom = user_input.get(CONF_NAME) or "Pièce"
+    key = slugify(nom) or "piece"
+    payload = {
+        CONF_NAME: nom,
+        CONF_PRIORITY_ENTITY: user_input.get(CONF_PRIORITY_ENTITY) or None,
+        CONF_PRIORITY: int(user_input.get(CONF_PRIORITY, DEFAULT_ROOM_PRIORITY)),
+        CONF_DEMAND_ENTITY: user_input.get(CONF_DEMAND_ENTITY) or None,
+        CONF_ACTIVE_ENTITY: user_input.get(CONF_ACTIVE_ENTITY) or None,
+        CONF_POWER_ENTITY: user_input.get(CONF_POWER_ENTITY) or None,
+        CONF_POWER: float(user_input[CONF_POWER]),
+        CONF_HYSTERESIS: float(
+            user_input.get(CONF_HYSTERESIS, DEFAULT_ROOM_HYSTERESIS)
+        ),
+        CONF_MIN_ON: int(user_input.get(CONF_MIN_ON, DEFAULT_MIN_ON)),
+        CONF_MIN_OFF: int(user_input.get(CONF_MIN_OFF, DEFAULT_MIN_OFF)),
+    }
+    return {key: payload}
+
+
 class EnergyPriorityConfigFlow(ConfigFlow, domain=DOMAIN):
     """Création de l'instance."""
 
@@ -372,6 +443,7 @@ class EnergyPriorityOptionsFlow(OptionsFlow):
 
     def __init__(self) -> None:
         self._key: str | None = None
+        self._room_key: str | None = None
 
     @property
     def _coordinator(self):
@@ -380,7 +452,15 @@ class EnergyPriorityOptionsFlow(OptionsFlow):
     async def async_step_init(self, user_input: dict[str, Any] | None = None):
         return self.async_show_menu(
             step_id="init",
-            menu_options=["settings", "add_device", "edit_device", "remove_device"],
+            menu_options=[
+                "settings",
+                "add_device",
+                "edit_device",
+                "remove_device",
+                "add_room",
+                "edit_room",
+                "remove_room",
+            ],
         )
 
     async def async_step_settings(self, user_input: dict[str, Any] | None = None):
@@ -485,6 +565,138 @@ class EnergyPriorityOptionsFlow(OptionsFlow):
                             options=[
                                 selector.SelectOptionDict(value=k, label=v.get(CONF_NAME, k))
                                 for k, v in devices.items()
+                            ],
+                            mode=selector.SelectSelectorMode.LIST,
+                        )
+                    )
+                }
+            ),
+        )
+
+    async def async_step_add_room(self, user_input: dict[str, Any] | None = None):
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            add_another = bool(user_input.pop("add_another", False))
+            rooms = _clean_devices(self.config_entry.options.get(CONF_ROOMS))
+            new = _build_room(user_input)
+            key = next(iter(new))
+            while key in rooms:
+                key = f"{key}_2"
+                new = {key: new[next(iter(new))]}
+            rooms.update(new)
+            options = dict(self.config_entry.options)
+            options[CONF_ROOMS] = rooms
+            if add_another:
+                return await self.async_step_add_room()
+            return self.async_create_entry(title="", data=options)
+        return self.async_show_form(
+            step_id="add_room", data_schema=_room_schema({}), errors=errors
+        )
+
+    async def async_step_edit_room(self, user_input: dict[str, Any] | None = None):
+        rooms = _clean_devices(self.config_entry.options.get(CONF_ROOMS))
+        if not rooms:
+            return self.async_abort(reason="no_rooms")
+
+        if self._room_key is None:
+            if user_input is not None:
+                self._room_key = user_input[CONF_KEY]
+            else:
+                return self.async_show_form(
+                    step_id="edit_room",
+                    data_schema=vol.Schema(
+                        {
+                            vol.Required(CONF_KEY): selector.SelectSelector(
+                                selector.SelectSelectorConfig(
+                                    options=[
+                                        selector.SelectOptionDict(
+                                            value=k, label=v.get(CONF_NAME, k)
+                                        )
+                                        for k, v in rooms.items()
+                                    ],
+                                    mode=selector.SelectSelectorMode.LIST,
+                                )
+                            )
+                        }
+                    ),
+                )
+
+        current = dict(rooms[self._room_key])
+        if user_input is not None and CONF_POWER in user_input:
+            current[CONF_NAME] = user_input.get(CONF_NAME) or current.get(
+                CONF_NAME, self._room_key
+            )
+            for cle in (
+                CONF_PRIORITY_ENTITY,
+                CONF_DEMAND_ENTITY,
+                CONF_ACTIVE_ENTITY,
+                CONF_POWER_ENTITY,
+            ):
+                current[cle] = user_input.get(cle) or None
+            current[CONF_PRIORITY] = int(
+                user_input.get(
+                    CONF_PRIORITY, current.get(CONF_PRIORITY, DEFAULT_ROOM_PRIORITY)
+                )
+            )
+            current[CONF_POWER] = float(user_input[CONF_POWER])
+            current[CONF_HYSTERESIS] = float(
+                user_input.get(
+                    CONF_HYSTERESIS,
+                    current.get(CONF_HYSTERESIS, DEFAULT_ROOM_HYSTERESIS),
+                )
+            )
+            current[CONF_MIN_ON] = int(
+                user_input.get(CONF_MIN_ON, current.get(CONF_MIN_ON, DEFAULT_MIN_ON))
+            )
+            current[CONF_MIN_OFF] = int(
+                user_input.get(CONF_MIN_OFF, current.get(CONF_MIN_OFF, DEFAULT_MIN_OFF))
+            )
+            rooms[self._room_key] = current
+            options = dict(self.config_entry.options)
+            options[CONF_ROOMS] = rooms
+            self._room_key = None
+            return self.async_create_entry(title="", data=options)
+
+        schema_defaults = {
+            CONF_NAME: current.get(CONF_NAME, ""),
+            CONF_PRIORITY_ENTITY: current.get(CONF_PRIORITY_ENTITY),
+            CONF_PRIORITY: current.get(CONF_PRIORITY, DEFAULT_ROOM_PRIORITY),
+            CONF_DEMAND_ENTITY: current.get(CONF_DEMAND_ENTITY),
+            CONF_ACTIVE_ENTITY: current.get(CONF_ACTIVE_ENTITY),
+            CONF_POWER_ENTITY: current.get(CONF_POWER_ENTITY),
+            CONF_POWER: current.get(CONF_POWER, 1000),
+            CONF_HYSTERESIS: current.get(CONF_HYSTERESIS, DEFAULT_ROOM_HYSTERESIS),
+            CONF_MIN_ON: current.get(CONF_MIN_ON, DEFAULT_MIN_ON),
+            CONF_MIN_OFF: current.get(CONF_MIN_OFF, DEFAULT_MIN_OFF),
+        }
+        return self.async_show_form(
+            step_id="edit_room",
+            data_schema=_room_schema(schema_defaults, with_more=False),
+            description_placeholders={
+                "name": current.get(CONF_NAME, self._room_key)
+            },
+        )
+
+    async def async_step_remove_room(self, user_input: dict[str, Any] | None = None):
+        rooms = _clean_devices(self.config_entry.options.get(CONF_ROOMS))
+        if not rooms:
+            return self.async_abort(reason="no_rooms")
+        if user_input is not None:
+            rooms.pop(user_input[CONF_KEY], None)
+            options = dict(self.config_entry.options)
+            options[CONF_ROOMS] = rooms
+            return self.async_create_entry(title="", data=options)
+        return self.async_show_form(
+            step_id="remove_room",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_KEY): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=[
+                                selector.SelectOptionDict(
+                                    value=k, label=v.get(CONF_NAME, k)
+                                )
+                                for k, v in rooms.items()
                             ],
                             mode=selector.SelectSelectorMode.LIST,
                         )

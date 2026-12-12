@@ -40,6 +40,7 @@ CONF_HC_IGNORE_MIN = "hc_ignore_min_times"
 CONF_SETTLE = "settle"
 CONF_MANUAL_GRACE = "manual_grace"
 CONF_DEVICES = "devices"
+CONF_ROOMS = "rooms"
 
 CONF_KEY = "key"
 CONF_NAME = "name"
@@ -50,6 +51,12 @@ CONF_MIN_ON = "min_on"
 CONF_MIN_OFF = "min_off"
 CONF_QUOTA = "quota"
 CONF_HC_FALLBACK = "hc_fallback"
+
+# Consommateurs « pièce » : entités lues par l'intégration, jamais pilotées.
+CONF_PRIORITY_ENTITY = "priority_entity"
+CONF_DEMAND_ENTITY = "demand_entity"
+CONF_ACTIVE_ENTITY = "active_entity"
+CONF_POWER_ENTITY = "power_entity"
 
 DEFAULT_HC_VALUES = "HC"
 DEFAULT_SCAN_INTERVAL = 10
@@ -65,6 +72,8 @@ DEFAULT_DEVICE_PRIORITY = 10
 DEFAULT_MIN_ON = 60
 DEFAULT_MIN_OFF = 60
 DEFAULT_QUOTA = 0.0
+DEFAULT_ROOM_PRIORITY = 10
+DEFAULT_ROOM_HYSTERESIS = 150
 
 STORAGE_VERSION = 1
 

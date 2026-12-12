@@ -118,7 +118,10 @@
           "settings": "Réglages globaux et capteurs",
           "add_device": "Ajouter un appareil",
           "edit_device": "Modifier un appareil",
-          "remove_device": "Supprimer un appareil"
+          "remove_device": "Supprimer un appareil",
+          "add_room": "Ajouter une pièce",
+          "edit_room": "Modifier une pièce",
+          "remove_room": "Supprimer une pièce"
         }
       },
       "settings": {
@@ -244,10 +247,62 @@
         "data": {
           "key": "Appareil"
         }
+      },
+      "add_room": {
+        "title": "Ajouter une pièce",
+        "description": "Consommateur dont la priorité, la demande et l'activité viennent d'entités existantes. Energy Priority ne pilote pas la pièce, il publie seulement un accord de surplus.",
+        "data": {
+          "name": "Nom",
+          "priority_entity": "Entité priorité (1 = la plus critique)",
+          "priority": "Priorité de repli (1 = la plus critique)",
+          "demand_entity": "Entité demande",
+          "active_entity": "Entité active",
+          "power_entity": "Entité puissance (W, facultatif)",
+          "power": "Puissance nominale (W)",
+          "hysteresis": "Hystérésis (W)",
+          "min_on": "Durée minimale de marche (s)",
+          "min_off": "Durée minimale d'arrêt (s)",
+          "add_another": "Ajouter une autre pièce"
+        },
+        "data_description": {
+          "priority_entity": "Capteur ou helper qui donne la priorité courante (entier 1–100). Laisser vide pour n'utiliser que la priorité de repli.",
+          "priority": "Priorité utilisée si l'entité est absente ou illisible. 1 = la plus critique.",
+          "demand_entity": "Passée à « on », la pièce peut utiliser du surplus (chaud ou froid).",
+          "active_entity": "Passée à « on », la pièce chauffe ou refroidit réellement.",
+          "power_entity": "Puissance réellement consommée (W). Si absente ou invalide, la puissance nominale est utilisée.",
+          "power": "Puissance réservée quand la pièce est accordée mais pas encore active.",
+          "hysteresis": "Tolérance avant de retirer un accord déjà donné, pour éviter l'oscillation.",
+          "min_on": "Durée minimale pendant laquelle un accord déjà donné est maintenu.",
+          "min_off": "Durée minimale avant de redonner un accord après un refus."
+        }
+      },
+      "edit_room": {
+        "title": "Modifier une pièce",
+        "description": "Pièce : {name}",
+        "data": {
+          "key": "Pièce",
+          "name": "Nom",
+          "priority_entity": "Entité priorité (1 = la plus critique)",
+          "priority": "Priorité de repli (1 = la plus critique)",
+          "demand_entity": "Entité demande",
+          "active_entity": "Entité active",
+          "power_entity": "Entité puissance (W, facultatif)",
+          "power": "Puissance nominale (W)",
+          "hysteresis": "Hystérésis (W)",
+          "min_on": "Durée minimale de marche (s)",
+          "min_off": "Durée minimale d'arrêt (s)"
+        }
+      },
+      "remove_room": {
+        "title": "Supprimer une pièce",
+        "data": {
+          "key": "Pièce"
+        }
       }
     },
     "abort": {
-      "no_devices": "Aucun appareil configuré."
+      "no_devices": "Aucun appareil configuré.",
+      "no_rooms": "Aucune pièce configurée."
     }
   }
 }
