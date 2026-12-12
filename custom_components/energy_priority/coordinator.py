@@ -319,14 +319,20 @@ class EnergyPriorityCoordinator(DataUpdateCoordinator[Plan]):
         pairs: list[tuple[RoomConfig, RoomSnapshot]] = []
         for key, config in self.rooms.items():
             state = self.room_state.get(key)
-            granted = bool(state[0]) if state else False
-            since = float(state[1]) if state else now
             if not state:
+                granted = False
                 on_duration, off_duration = 0.0, 1e9
-            elif granted:
-                on_duration, off_duration = now - since, 0.0
             else:
-                on_duration, off_duration = 0.0, now - since
+                granted = bool(state[0])
+                since = state[1]
+                if granted:
+                    on_duration, off_duration = now - float(since), 0.0
+                elif since is None:
+                    # Aucun accord antérieur : l'arrêt est déjà écoulé, un
+                    # premier accord reste possible immédiatement (M2).
+                    on_duration, off_duration = 0.0, 1e9
+                else:
+                    on_duration, off_duration = 0.0, now - float(since)
             pairs.append(
                 (
                     config,
@@ -397,7 +403,12 @@ class EnergyPriorityCoordinator(DataUpdateCoordinator[Plan]):
             decision = plan.room_decisions.get(key)
             granted = bool(decision and decision.granted)
             previous = self.room_state.get(key)
-            if previous is None or bool(previous[0]) != granted:
+            if previous is None:
+                # Jamais accordé : on stocke None pour dire « arrêt déjà
+                # écoulé ». Sinon la durée minimale d'arrêt bloquerait le
+                # tout premier accord.
+                self.room_state[key] = [granted, now if granted else None]
+            elif bool(previous[0]) != granted:
                 self.room_state[key] = [granted, now]
 
         if self.enabled:

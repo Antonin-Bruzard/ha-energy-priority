@@ -160,6 +160,43 @@ async def test_entites_indisponibles(hass: HomeAssistant, harness) -> None:
     assert coordinator.plan.decisions["clim"].turn_on is False
 
 
+async def test_premier_accord_malgre_min_off(hass: HomeAssistant) -> None:
+    """M2 : un premier accord est possible sans attendre la durée minimale.
+
+    La pièce n'a jamais été accordée : refusée au premier cycle (demande off),
+    elle doit pouvoir être accordée dès que la demande revient, même avec une
+    durée minimale d'arrêt élevée.
+    """
+    hass.states.async_set("sensor.solar", "1000")
+    hass.states.async_set("sensor.load", "0")
+    hass.states.async_set("sensor.battery", "0")
+    hass.states.async_set("sensor.soc", "80")
+    hass.states.async_set("sensor.tarif", "HP")
+    hass.states.async_set("sensor.piece_exemple_priorite", "1")
+    hass.states.async_set("input_boolean.piece_exemple_demande", "off")
+    hass.states.async_set("input_boolean.piece_exemple_active", "off")
+    hass.states.async_set("sensor.piece_exemple_puissance", "500")
+    rooms = {
+        "piece_exemple": dict(
+            ROOMS["piece_exemple"], power=500, min_on=0, min_off=600
+        )
+    }
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=DATA,
+        options={CONF_DEVICES: {}, CONF_ROOMS: rooms},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.runtime_data.plan.room_decisions["piece_exemple"].granted is False
+
+    hass.states.async_set("input_boolean.piece_exemple_demande", "on")
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    assert entry.runtime_data.plan.room_decisions["piece_exemple"].granted is True
+
+
 async def test_options_ajout_modification_suppression(hass: HomeAssistant) -> None:
     entry = MockConfigEntry(domain=DOMAIN, data=DATA, options={CONF_DEVICES: {}, CONF_ROOMS: {}})
     entry.add_to_hass(hass)

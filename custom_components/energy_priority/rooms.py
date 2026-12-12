@@ -155,10 +155,18 @@ def select_preemption(
     """
     if deficit_w <= 0:
         return []
-    tries = sorted(candidates, key=lambda item: (-item.priority, item.key))
-    total = sum(item.power_w for item in tries)
+    total = sum(item.power_w for item in candidates)
     if total + 1e-9 < deficit_w:
         return []
+
+    # Un seul appareil suffit : on coupe le moins prioritaire de ceux-là, pour
+    # en couper le moins possible.
+    suffisants = [item for item in candidates if item.power_w + 1e-9 >= deficit_w]
+    if suffisants:
+        return [min(suffisants, key=lambda item: (-item.priority, item.key))]
+
+    # Sinon glouton des moins prioritaires, puis retrait des coupures inutiles.
+    tries = sorted(candidates, key=lambda item: (-item.priority, item.key))
     choisis: list[PreemptCandidate] = []
     libere = 0.0
     for candidat in tries:
@@ -166,6 +174,14 @@ def select_preemption(
             break
         choisis.append(candidat)
         libere += candidat.power_w
+    index = 0
+    while index < len(choisis):
+        candidat = choisis[index]
+        if libere - candidat.power_w + 1e-9 >= deficit_w:
+            libere -= candidat.power_w
+            choisis.pop(index)
+        else:
+            index += 1
     return choisis
 
 
@@ -186,8 +202,32 @@ def allocate_room(
     durée minimale (vérifié par l'appelant pour la liste `preemptibles`).
     """
     key = config.key
-    power = resolved.power_w
     used = float(used_w)
+
+    # Puissance à réserver : la mesure ne sert que si la pièce est active. Une
+    # pièce non active réserve au moins sa puissance nominale, sinon un capteur
+    # à 0 W laisserait accorder sans rien réserver (double allocation).
+    if resolved.active:
+        power = resolved.power_w
+    else:
+        power = max(resolved.power_w, config.power_w)
+
+    # Un accord déjà donné est maintenu pendant sa durée minimale de marche,
+    # même si la demande vient de repasser à off. On réserve sa puissance s'il
+    # n'est pas encore actif. Ce test passe avant celui de la demande.
+    if snapshot.granted and snapshot.on_duration_s < config.min_on_s:
+        if not resolved.active:
+            used += power
+        return RoomAllocation(
+            RoomDecision(
+                key,
+                True,
+                "temps minimum de marche non atteint "
+                f"({int(snapshot.on_duration_s)}s)",
+                power,
+            ),
+            used,
+        )
 
     # Sans demande, la pièce ne réserve rien (A10).
     if not resolved.demand:
@@ -201,13 +241,7 @@ def allocate_room(
     # charge de base. La réserver à nouveau la compterait deux fois (A11). On
     # décide de l'accord sans consommer de budget, et un refus ne l'arrête pas.
     if resolved.active:
-        if snapshot.granted and snapshot.on_duration_s < config.min_on_s:
-            reason = (
-                "temps minimum de marche non atteint "
-                f"({int(snapshot.on_duration_s)}s)"
-            )
-            granted = True
-        elif snapshot.granted and libre + config.hysteresis_w >= 0:
+        if snapshot.granted and libre + config.hysteresis_w >= 0:
             reason = "consommation déjà mesurée"
             granted = True
         elif not snapshot.granted and snapshot.off_duration_s < config.min_off_s:
@@ -229,20 +263,6 @@ def allocate_room(
             granted = False
         return RoomAllocation(
             RoomDecision(key, granted, reason, power), used
-        )
-
-    # Accord en cours : la durée minimale de marche le protège.
-    if snapshot.granted and snapshot.on_duration_s < config.min_on_s:
-        used += power
-        return RoomAllocation(
-            RoomDecision(
-                key,
-                True,
-                "temps minimum de marche non atteint "
-                f"({int(snapshot.on_duration_s)}s)",
-                power,
-            ),
-            used,
         )
 
     # Accord en cours : l'hystérésis tolère un léger creux de budget.

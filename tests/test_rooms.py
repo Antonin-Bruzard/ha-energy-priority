@@ -276,6 +276,45 @@ class AllocationTests(unittest.TestCase):
         self.assertEqual(plan.used_w, 500)  # la clim seule est réservée
         self.assertTrue(plan.decisions["clim"].turn_on)
 
+    def test_inactive_zero_measure_reserves_nominal(self):
+        # Capteur de puissance à 0 W sur une pièce non active : on réserve la
+        # puissance nominale, sinon le surplus serait alloué deux fois (B2).
+        devices = [(dev("clim", 200, priority=5), snap())]
+        rooms = [
+            (
+                piece(power=1500, priority=1),
+                piece_snap(demand="on", active="off", power="0"),
+            )
+        ]
+        plan = plan_with_rooms(
+            devices,
+            Inputs(solar_w=300, load_w=0, battery_w=0, battery_soc=80),
+            Settings(margin_w=0, hysteresis_w=0),
+            rooms,
+        )
+        self.assertFalse(plan.room_decisions["piece"].granted)
+        self.assertEqual(plan.room_decisions["piece"].power_w, 1500)
+        self.assertTrue(plan.decisions["clim"].turn_on)
+        self.assertEqual(plan.used_w, 200)
+
+    def test_inactive_measure_above_nominal_is_used(self):
+        # Une mesure supérieure à la nominale est réservée telle quelle.
+        rooms = [
+            (
+                piece(power=1000, priority=1),
+                piece_snap(demand="on", active="off", power="1400"),
+            )
+        ]
+        plan = plan_with_rooms(
+            [],
+            Inputs(solar_w=1500, load_w=0, battery_w=0, battery_soc=80),
+            Settings(margin_w=0, hysteresis_w=0),
+            rooms,
+        )
+        self.assertTrue(plan.room_decisions["piece"].granted)
+        self.assertEqual(plan.room_decisions["piece"].power_w, 1400)
+        self.assertEqual(plan.used_w, 1400)
+
     def test_granted_not_active_room_reserves_power(self):
         rooms = [(piece(power=800, priority=1), piece_snap(active="off"))]
         plan = plan_with_rooms(
@@ -349,6 +388,45 @@ class HysteresisTests(unittest.TestCase):
         )
         self.assertTrue(plan.room_decisions["piece"].granted)
         self.assertIn("temps minimum", plan.room_decisions["piece"].reason)
+
+    def test_demand_off_keeps_accord_until_min_on(self):
+        # B1 : une demande qui repasse à off ne retire pas l'accord avant la
+        # fin de la durée minimale de marche, et la puissance est réservée.
+        config = piece(power=1000, priority=1, min_on=300)
+        plan = plan_with_rooms(
+            [],
+            Inputs(solar_w=3000, load_w=0, battery_w=0, battery_soc=80),
+            Settings(margin_w=0, hysteresis_w=0),
+            [
+                (
+                    config,
+                    piece_snap(
+                        demand="off", active="off", granted=True, on_s=10
+                    ),
+                )
+            ],
+        )
+        self.assertTrue(plan.room_decisions["piece"].granted)
+        self.assertIn("temps minimum", plan.room_decisions["piece"].reason)
+        self.assertEqual(plan.used_w, 1000)
+
+    def test_demand_off_revokes_after_min_on(self):
+        config = piece(power=1000, priority=1, min_on=300)
+        plan = plan_with_rooms(
+            [],
+            Inputs(solar_w=3000, load_w=0, battery_w=0, battery_soc=80),
+            Settings(margin_w=0, hysteresis_w=0),
+            [
+                (
+                    config,
+                    piece_snap(
+                        demand="off", active="off", granted=True, on_s=310
+                    ),
+                )
+            ],
+        )
+        self.assertFalse(plan.room_decisions["piece"].granted)
+        self.assertEqual(plan.room_decisions["piece"].reason, "aucune demande")
 
     def test_min_off_blocks_new_grant(self):
         rooms = [
@@ -470,6 +548,24 @@ class PreemptionTests(unittest.TestCase):
         self.assertTrue(plan.decisions["haut"].turn_on)
 
 
+    def test_single_device_enough_is_preferred(self):
+        # I1 : a (1000 W, prio 20) suffit à libérer 900 W, on ne coupe pas b
+        # (800 W, prio 30) qui serait superflu.
+        devices = [
+            (dev("a", 1000, priority=20), snap(DevicePhase.ON, on_s=9999)),
+            (dev("b", 800, priority=30), snap(DevicePhase.ON, on_s=9999)),
+        ]
+        plan = plan_with_rooms(
+            devices,
+            Inputs(solar_w=1800, load_w=1800, battery_w=0, battery_soc=80),
+            Settings(margin_w=0, hysteresis_w=0),
+            [(piece(power=900, priority=1), piece_snap())],
+        )
+        self.assertTrue(plan.room_decisions["piece"].granted)
+        self.assertFalse(plan.decisions["a"].turn_on)
+        self.assertTrue(plan.decisions["b"].turn_on)
+
+
 class OscillationTests(unittest.TestCase):
     """Critère 12 / S14 : pas de cycle plus court que les durées minimales."""
 
@@ -510,6 +606,115 @@ class OscillationTests(unittest.TestCase):
             self.assertFalse(plan.room_decisions["piece"].granted)
 
 
+class MultiCycleTests(unittest.TestCase):
+    """Critère 12 / I2 : cycles réels, horloge qui avance, état coordinateur."""
+
+    def test_oscillation_respects_min_times(self):
+        config = piece(power=1000, priority=1, min_on=300, min_off=300)
+        device_config = dev("clim", 1000, priority=20, min_on=300, min_off=300)
+        settings = Settings(margin_w=0, hysteresis_w=0)
+
+        room_state = None
+        room_grants = 0
+        room_revocations = 0
+        device_cuts = 0
+        device_restarts = 0
+
+        device_on = True
+        device_since = 0.0
+
+        for t in range(0, 1800, 30):
+            demand = "on" if (t // 300) % 2 == 0 else "off"
+            priorite = "1" if (t // 30) % 2 == 0 else "50"
+
+            if room_state is None:
+                granted, on_s, off_s = False, 0.0, 1e9
+            elif room_state[0]:
+                granted, on_s, off_s = True, t - room_state[1], 0.0
+            elif room_state[1] is None:
+                granted, on_s, off_s = False, 0.0, 1e9
+            else:
+                granted, on_s, off_s = False, 0.0, t - room_state[1]
+
+            device_phase = DevicePhase.ON if device_on else DevicePhase.OFF
+            device_on_s = t - device_since if device_on else 0.0
+            device_off_s = t - device_since if not device_on else 0.0
+
+            plan = build_plan(
+                [
+                    (
+                        device_config,
+                        snap(
+                            device_phase,
+                            on_s=device_on_s,
+                            off_s=device_off_s,
+                        ),
+                    )
+                ],
+                Inputs(
+                    solar_w=1000,
+                    load_w=1000 if device_on else 0,
+                    battery_w=0,
+                    battery_soc=80,
+                ),
+                settings,
+                rooms=[
+                    (
+                        config,
+                        piece_snap(
+                            priority=priorite,
+                            demand=demand,
+                            active="off",
+                            granted=granted,
+                            on_s=on_s,
+                            off_s=off_s,
+                        ),
+                    )
+                ],
+            )
+
+            new_grant = plan.room_decisions["piece"].granted
+            if room_state is not None and new_grant != bool(room_state[0]):
+                ecoule = t - room_state[1] if room_state[1] is not None else 1e9
+                if room_state[0]:
+                    self.assertGreaterEqual(
+                        ecoule, config.min_on_s - 1e-9, f"accord trop court à t={t}"
+                    )
+                    room_revocations += 1
+                else:
+                    self.assertGreaterEqual(
+                        ecoule, config.min_off_s - 1e-9, f"accord trop tôt à t={t}"
+                    )
+            if room_state is None or new_grant != bool(room_state[0]):
+                if new_grant:
+                    room_grants += 1
+                room_state = [new_grant, t if new_grant else None]
+
+            new_device_on = plan.decisions["clim"].turn_on
+            if new_device_on != device_on:
+                ecoule = t - device_since
+                if device_on:
+                    self.assertGreaterEqual(
+                        ecoule, device_config.min_on_s - 1e-9,
+                        f"coupure trop tôt à t={t}",
+                    )
+                    device_cuts += 1
+                else:
+                    self.assertGreaterEqual(
+                        ecoule, device_config.min_off_s - 1e-9,
+                        f"redémarrage trop tôt à t={t}",
+                    )
+                    device_restarts += 1
+                device_since = t
+                device_on = new_device_on
+
+        # La simulation doit réellement produire des bascules à vérifier.
+        self.assertGreaterEqual(room_grants, 2)
+        self.assertGreaterEqual(room_revocations, 1)
+        self.assertGreaterEqual(device_cuts, 1)
+        self.assertGreaterEqual(device_restarts, 1)
+
+
 class SafetyTests(unittest.TestCase):
     """Critère 13 / S12, S13 : une pièce invalide ne change pas les appareils."""
 
@@ -541,16 +746,18 @@ class SafetyTests(unittest.TestCase):
         self.assertFalse(avec.room_decisions["piece"].granted)
 
     def test_grid_max_still_applies_with_rooms(self):
+        # Le surplus suffit à accorder la pièce, mais la limite réseau empêche
+        # réellement le déclenchement heures creuses du ballon (I2).
         devices = [(dev("ballon", 3000, priority=5, quota=2.0), snap(runtime=0))]
         plan = plan_with_rooms(
             devices,
-            Inputs(solar_w=0, load_w=2000, hc_active=True, battery_soc=80),
-            Settings(margin_w=0, hysteresis_w=0, grid_max_w=3000),
-            [(piece(power=100, priority=1), piece_snap())],
+            Inputs(solar_w=1700, load_w=500, hc_active=True, battery_soc=80),
+            Settings(margin_w=0, hysteresis_w=0, grid_max_w=1500),
+            [(piece(power=1000, priority=1), piece_snap())],
         )
+        self.assertTrue(plan.room_decisions["piece"].granted)
         self.assertFalse(plan.decisions["ballon"].turn_on)
         self.assertIn("limite réseau", plan.decisions["ballon"].reason)
-        self.assertFalse(plan.room_decisions["piece"].granted)
 
 
 if __name__ == "__main__":

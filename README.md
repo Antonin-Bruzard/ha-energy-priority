@@ -137,17 +137,34 @@ interrupteur.
 
 - Le surplus est réservé **par ordre de priorité, appareils et pièces confondus**.
   Une pièce sans demande ne réserve rien.
-- Une pièce **accordée mais pas encore active** réserve quand même sa puissance.
-  Une pièce **active refusée** reste une consommation réelle (elle est déjà dans la
-  consommation globale).
-- L'accord respecte l'hystérésis et les durées minimales de la pièce.
+- Les **appareils déjà allumés** gardent leur budget avant les nouvelles
+  réservations. Une pièce ne peut **préempter** qu'un appareil **strictement moins
+  prioritaire** ; à priorité égale avec un appareil éteint, l'appareil est servi
+  d'abord.
+- Une pièce **accordée mais pas encore active** réserve sa puissance nominale (ou
+  la mesure si elle est supérieure). Une pièce **active** utilise sa puissance
+  mesurée et n'est pas réservée une seconde fois : elle est déjà dans la
+  consommation globale.
+- Une pièce **active refusée** reste une consommation réelle. C'est notamment le
+  cas si le budget est encore occupé par un appareil protégé par sa durée minimale
+  de marche : la pièce est refusée, mais elle continue de consommer.
+- L'accord respecte l'hystérésis et les durées minimales de la pièce. Une demande
+  qui repasse à `off` ne retire pas un accord avant la fin de sa durée minimale de
+  marche.
 - Une pièce plus critique peut **préempter** un appareil piloté allumé, moins
   prioritaire et ayant déjà tourné sa durée minimale : seulement si la coupure
-  libère assez de puissance, en coupant le moins d'appareils possible, les moins
-  prioritaires d'abord. Jamais un appareil en forçage manuel, en grâce manuelle ou
-  en forçage heures creuses. Les durées minimales d'arrêt et la stabilisation
-  s'appliquent ensuite.
+  libère assez de puissance, en coupant le moins d'appareils possible (un seul s'il
+  suffit), les moins prioritaires d'abord. Jamais un appareil en forçage manuel, en
+  grâce manuelle ou en forçage heures creuses. Les durées minimales d'arrêt et la
+  stabilisation s'appliquent ensuite.
 - Sans capteur solaire ou de consommation disponible, aucun surplus n'est accordé.
+
+### Suppression d'une pièce
+
+Supprimer une pièce la retire de la configuration et des décisions. Comme pour un
+appareil piloté, son entité « Surplus accordé » n'est pas retirée automatiquement :
+elle reste **orpheline** dans le registre des entités et peut être supprimée à la
+main depuis **Paramètres → Appareils et services → Entités**.
 
 ### Exemple avec helpers
 
