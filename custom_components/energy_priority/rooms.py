@@ -148,10 +148,13 @@ def resolve_room(config: RoomConfig, snapshot: RoomSnapshot) -> ResolvedRoom:
 def select_preemption(
     candidates: list[PreemptCandidate], deficit_w: float
 ) -> list[PreemptCandidate]:
-    """Choisit les appareils à couper, les moins prioritaires d'abord.
+    """Choisit les appareils à couper, la priorité avant le nombre.
 
-    Rien n'est coupé si l'ensemble des candidats ne libère pas assez : une
-    coupure partielle ne servirait à rien et ferait osciller les appareils.
+    Glouton des appareils éligibles du moins prioritaire au plus prioritaire
+    jusqu'à libérer assez, puis retrait des coupures devenues superflues en
+    essayant d'abord les plus prioritaires. Rien n'est coupé si l'ensemble des
+    éligibles ne libère pas assez : une coupure partielle ne servirait à rien
+    et ferait osciller les appareils.
     """
     if deficit_w <= 0:
         return []
@@ -159,13 +162,7 @@ def select_preemption(
     if total + 1e-9 < deficit_w:
         return []
 
-    # Un seul appareil suffit : on coupe le moins prioritaire de ceux-là, pour
-    # en couper le moins possible.
-    suffisants = [item for item in candidates if item.power_w + 1e-9 >= deficit_w]
-    if suffisants:
-        return [min(suffisants, key=lambda item: (-item.priority, item.key))]
-
-    # Sinon glouton des moins prioritaires, puis retrait des coupures inutiles.
+    # 1. Glouton du moins prioritaire (plus grand numéro) au plus prioritaire.
     tries = sorted(candidates, key=lambda item: (-item.priority, item.key))
     choisis: list[PreemptCandidate] = []
     libere = 0.0
@@ -174,15 +171,16 @@ def select_preemption(
             break
         choisis.append(candidat)
         libere += candidat.power_w
-    index = 0
-    while index < len(choisis):
-        candidat = choisis[index]
+
+    # 2. Retirer les coupures superflues, en commençant par la plus prioritaire
+    # (plus petit numéro) tant que le reste libère encore assez.
+    ordre_retrait = sorted(choisis, key=lambda item: (item.priority, item.key))
+    retenus = list(choisis)
+    for candidat in ordre_retrait:
         if libere - candidat.power_w + 1e-9 >= deficit_w:
+            retenus.remove(candidat)
             libere -= candidat.power_w
-            choisis.pop(index)
-        else:
-            index += 1
-    return choisis
+    return retenus
 
 
 def allocate_room(

@@ -548,9 +548,9 @@ class PreemptionTests(unittest.TestCase):
         self.assertTrue(plan.decisions["haut"].turn_on)
 
 
-    def test_single_device_enough_is_preferred(self):
-        # I1 : a (1000 W, prio 20) suffit à libérer 900 W, on ne coupe pas b
-        # (800 W, prio 30) qui serait superflu.
+    def test_priority_before_count_keeps_single_cut(self):
+        # Cas 1 : a (1000 W, prio 20) et b (800 W, prio 30) pour 900 W.
+        # Le glouton coupe b puis a, puis retire b (superflu) : seul a tombe.
         devices = [
             (dev("a", 1000, priority=20), snap(DevicePhase.ON, on_s=9999)),
             (dev("b", 800, priority=30), snap(DevicePhase.ON, on_s=9999)),
@@ -564,6 +564,25 @@ class PreemptionTests(unittest.TestCase):
         self.assertTrue(plan.room_decisions["piece"].granted)
         self.assertFalse(plan.decisions["a"].turn_on)
         self.assertTrue(plan.decisions["b"].turn_on)
+
+    def test_priority_before_count_cuts_a_and_b(self):
+        # Cas 2 : a (500 W, prio 20), b (500 W, prio 30), c (1000 W, prio 10)
+        # pour 900 W. Le glouton coupe b puis a ; c, plus prioritaire, reste.
+        devices = [
+            (dev("a", 500, priority=20), snap(DevicePhase.ON, on_s=9999)),
+            (dev("b", 500, priority=30), snap(DevicePhase.ON, on_s=9999)),
+            (dev("c", 1000, priority=10), snap(DevicePhase.ON, on_s=9999)),
+        ]
+        plan = plan_with_rooms(
+            devices,
+            Inputs(solar_w=2000, load_w=2000, battery_w=0, battery_soc=80),
+            Settings(margin_w=0, hysteresis_w=0),
+            [(piece(power=900, priority=1), piece_snap())],
+        )
+        self.assertTrue(plan.room_decisions["piece"].granted)
+        self.assertFalse(plan.decisions["a"].turn_on)
+        self.assertFalse(plan.decisions["b"].turn_on)
+        self.assertTrue(plan.decisions["c"].turn_on)
 
 
 class OscillationTests(unittest.TestCase):

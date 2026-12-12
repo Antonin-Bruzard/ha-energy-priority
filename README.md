@@ -153,8 +153,8 @@ interrupteur.
   marche.
 - Une pièce plus critique peut **préempter** un appareil piloté allumé, moins
   prioritaire et ayant déjà tourné sa durée minimale : seulement si la coupure
-  libère assez de puissance, en coupant le moins d'appareils possible (un seul s'il
-  suffit), les moins prioritaires d'abord. Jamais un appareil en forçage manuel, en
+  libère assez de puissance : **la priorité passe avant le nombre d'appareils**,
+  les moins prioritaires d'abord, sans coupure superflue. Jamais un appareil en forçage manuel, en
   grâce manuelle ou en forçage heures creuses. Les durées minimales d'arrêt et la
   stabilisation s'appliquent ensuite.
 - Sans capteur solaire ou de consommation disponible, aucun surplus n'est accordé.
